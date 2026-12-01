@@ -113,23 +113,25 @@
     if (layout === 'vsplit') Object.assign(base, { ratio: 0.5, line: 'none', lc: 'accent', zones: [GRAPHIC_DEF(), CLIP_DEF()] });
     else if (layout === 'hsplit') Object.assign(base, { ratio: 0.5, line: 'none', lc: 'accent', zones: [GRAPHIC_DEF(), CLIP_DEF()] });
     else if (layout === 'grid') Object.assign(base, { rows: 2, cols: 2, gap: 12, scroll: { dir: 'off', speed: 120 }, zones: [CLIP_DEF(), CLIP_DEF(), CLIP_DEF(), CLIP_DEF()] });
+    else if (layout === 'carousel') Object.assign(base, { ctype: 'slide', csize: 'small', crad: 48, scroll: { dir: 'left', speed: 120 }, d: 6, zones: [CLIP_DEF(), CLIP_DEF(), CLIP_DEF()] });
     else Object.assign(base, { zones: [CLIP_DEF(), CARD_DEF()] });
     api.addMain(base); api.renderPanel();
-    A.toast({ vsplit: 'Split container added: a graphic card on top, footage below. Pick the footage for the bottom half in the panel on the right.', hsplit: 'Side-by-side added: a graphic card on the left, footage on the right. Pick the footage for the right half in the panel on the right.', grid: 'Grid added: four empty cells. Pick the footage for each cell in the panel on the right.', overlay: 'Overlay card added: pick the footage underneath, then drag the card on the preview to place it.' }[layout] || 'Container added.', 6000);
+    A.toast({ vsplit: 'Split container added: a graphic card on top, footage below. Pick the footage for the bottom half in the panel on the right.', hsplit: 'Side-by-side added: a graphic card on the left, footage on the right. Pick the footage for the right half in the panel on the right.', grid: 'Grid added: four empty cells. Pick the footage for each cell in the panel on the right.', carousel: 'Carousel added: three empty cards. Pick the footage for each card in the panel on the right.', overlay: 'Overlay card added: pick the footage underneath, then drag the card on the preview to place it.' }[layout] || 'Container added.', 6000);
   }
   // the inspector for a selected container (called from nx-editor.js renderInspector)
   function containerInsp(box, o) {
     const t = TL(), i = t.main.indexOf(o), lay = o.layout || 'vsplit';
-    const LAYNAME = { vsplit: 'Split container', hsplit: 'Side-by-side', grid: 'Grid', overlay: 'Overlay card' };
+    const LAYNAME = { vsplit: 'Split container', hsplit: 'Side-by-side', grid: 'Grid', overlay: 'Overlay card', carousel: 'Carousel' };
     const b = api.F() && api.F().M ? api.F().M.find(m => m.id === o.id) : null;
     api.head(box, LAYNAME[lay] || 'Container', (b ? b.d.toFixed(1) : o.d) + ' s on the timeline · ' + (o.zones || []).length + ' zone' + ((o.zones || []).length === 1 ? '' : 's'));
     const g0 = api.grp(box, 'Layout');
-    g0.appendChild(api.segRow('Type', [['vsplit', 'Split'], ['hsplit', 'Side-by-side'], ['grid', 'Grid'], ['overlay', 'Overlay card']], lay, v => {
+    g0.appendChild(api.segRow('Type', [['vsplit', 'Split'], ['hsplit', 'Side-by-side'], ['grid', 'Grid'], ['overlay', 'Overlay card'], ['carousel', 'Carousel']], lay, v => {
       api.upd(o.id, x => {
         x.layout = v;
         if (v === 'overlay' && x.zones[1] && x.zones[1].kind === 'graphic' && x.zones[1].x === undefined) Object.assign(x.zones[1], { x: 90, y: 1250, w: 900, h: 420, frame: 'rounded' });
         if ((v === 'vsplit' || v === 'hsplit') && x.ratio === undefined) x.ratio = 0.5;
         if (v === 'grid') { if (x.rows === undefined) x.rows = 2; if (x.cols === undefined) x.cols = 2; if (x.gap === undefined) x.gap = 12; if (!x.scroll) x.scroll = { dir: 'off', speed: 120 }; }
+        if (v === 'carousel') { if (x.ctype === undefined) x.ctype = 'slide'; if (x.csize === undefined) x.csize = 'small'; if (x.crad === undefined) x.crad = 48; if (!x.scroll) x.scroll = { dir: 'left', speed: 120 }; }
       }); api.renderInspector();
     }));
     if (lay === 'vsplit' || lay === 'hsplit') {
@@ -147,13 +149,33 @@
       if (sc.dir && sc.dir !== 'off') g0.appendChild(api.rangeRow('Scroll speed', 0, 300, 10, sc.speed || 120, v => api.upd(o.id, x => { x.scroll = x.scroll || {}; x.scroll.speed = v; }, 'gs'), v => v + ' px/s'));
       g0.appendChild(el('p', 'hint', 'Scroll loops: cells wrap around, so the grid never runs out. More cells than the grid shows scroll into view.'));
     }
+    if (lay === 'carousel') {
+      g0.appendChild(api.segRow('Move', [['slide', 'Slide'], ['fade', 'Fade'], ['coverflow', 'Coverflow'], ['ring', 'Ring'], ['stack', 'Stack'], ['marquee', 'Marquee']], o.ctype || 'slide', v => { api.upd(o.id, x => { x.ctype = v; }); api.renderInspector(); }));
+      g0.appendChild(api.segRow('Size', [['small', 'Small'], ['tall', 'Tall'], ['wide', 'Wide']], o.csize || 'small', v => api.upd(o.id, x => { x.csize = v; })));
+      g0.appendChild(api.rangeRow('Corners', 0, 120, 1, o.crad === undefined ? 48 : +o.crad, v => api.upd(o.id, x => { x.crad = Math.round(v); }, 'cc'), v => Math.round(v) + ' px'));
+      g0.appendChild(el('p', 'hint', 'Small is a 760×760 card, Tall a 900×1500 portrait, Wide a full-width 1080×640 band.'));
+      if ((o.ctype || 'slide') === 'marquee') {
+        const sc = o.scroll || {};
+        g0.appendChild(api.segRow('Direction', [['left', 'Left'], ['right', 'Right']], sc.dir || 'left', v => api.upd(o.id, x => { x.scroll = x.scroll || {}; x.scroll.dir = v; })));
+        g0.appendChild(api.rangeRow('Scroll speed', 0, 600, 10, sc.speed || 120, v => api.upd(o.id, x => { x.scroll = x.scroll || {}; x.scroll.speed = v; }, 'cs'), v => v + ' px/s'));
+        g0.appendChild(el('p', 'hint', 'Marquee loops: the cards scroll past and wrap around, so it never runs out. A marquee has no spotlight, so its cards play silent.'));
+      } else {
+        g0.appendChild(el('p', 'hint', 'Each card holds the spotlight for its own time — set it per card below. The sequence loops for as long as the block plays. Only the spotlight card’s sound plays.'));
+      }
+    }
     const zones = o.zones || [];
-    const zlabels = lay === 'vsplit' ? ['Top', 'Bottom'] : lay === 'hsplit' ? ['Left', 'Right'] : lay === 'overlay' ? ['Footage', 'Card'] : zones.map((z, j) => 'Cell ' + (j + 1));
+    const zlabels = lay === 'vsplit' ? ['Top', 'Bottom'] : lay === 'hsplit' ? ['Left', 'Right'] : lay === 'overlay' ? ['Footage', 'Card'] : zones.map((z, j) => (lay === 'carousel' ? 'Card ' : 'Cell ') + (j + 1));
     const zi = Math.min(ED.selZone || 0, Math.max(0, zones.length - 1));
     const gz = api.grp(box, 'Zones');
     if (zones.length > 1) gz.appendChild(api.segRow('Zone', zlabels.map((n, j) => [String(j), n]), String(zi), v => { ED.selZone = +v; api.renderInspector(); api.drawOv(); }));
     if (zones[zi]) zoneInsp(gz, o, zi, zones[zi], lay);
     if (lay === 'grid') api.acts(gz, [['Add a cell', () => { if ((o.zones || []).length >= 16) { A.toast('16 cells is the most a grid holds.'); return; } api.upd(o.id, x => { x.zones = x.zones || []; x.zones.push(CLIP_DEF()); }); ED.selZone = (o.zones || []).length; api.renderInspector(); }], ['Remove this cell', () => { if ((o.zones || []).length <= 1) return; api.upd(o.id, x => { x.zones.splice(zi, 1); }); ED.selZone = Math.max(0, zi - 1); api.renderInspector(); }, 'danger']]);
+    if (lay === 'carousel') api.acts(gz, [
+      ['Add a card', () => { if ((o.zones || []).length >= 12) { A.toast('12 cards is the most a carousel holds.'); return; } api.upd(o.id, x => { x.zones = x.zones || []; x.zones.push(CLIP_DEF()); }); ED.selZone = (o.zones || []).length; api.renderInspector(); }],
+      ['Remove this card', () => { if ((o.zones || []).length <= 1) return; api.upd(o.id, x => { x.zones.splice(zi, 1); }); ED.selZone = Math.max(0, zi - 1); api.renderInspector(); }, 'danger'],
+      ['Move card up', () => { if (zi <= 0) return; api.upd(o.id, x => { const z = x.zones.splice(zi, 1)[0]; x.zones.splice(zi - 1, 0, z); }); ED.selZone = zi - 1; api.renderInspector(); }],
+      ['Move card down', () => { if (zi >= (o.zones || []).length - 1) return; api.upd(o.id, x => { const z = x.zones.splice(zi, 1)[0]; x.zones.splice(zi + 1, 0, z); }); ED.selZone = zi + 1; api.renderInspector(); }],
+    ]);
     const gl = api.grp(box, 'Length');
     gl.appendChild(api.rangeRow('Plays for', 0.5, 30, 0.1, o.d, v => api.upd(o.id, x => { x.d = Math.round(v * 10) / 10; }, 'cd'), v => v.toFixed(1) + ' s'));
     if (NX.motion) NX.motion.mainMotion(box, o);
@@ -168,6 +190,7 @@
     }));
     g.appendChild(api.segRow('Shape', [['rect', 'Rectangle'], ['round', 'Rounded'], ['circle', 'Circle'], ['arch', 'Arch']], z.shape || 'rect', v => api.upd(o.id, x => { x.zones[zi].shape = v; })));
     if (z.shape === 'circle' || z.shape === 'arch') g.appendChild(el('p', 'hint', 'A circle or arch shape crops the edges of what is inside.'));
+    if (lay === 'carousel' && (o.ctype || 'slide') !== 'marquee') g.appendChild(api.rangeRow('Spotlight', 0.5, 30, 0.5, z.spot || 2, v => api.upd(o.id, x => { x.zones[zi].spot = v; }, 'sp' + zi), v => v.toFixed(1) + ' s'));
     if (kind === 'clip') {
       const r = z.c && NX.CLIPS.get(z.c);
       if (z.c) {
@@ -182,9 +205,9 @@
         if (m) g.appendChild(api.rangeRow('Starts in the clip at', 0, Math.max(0, m.n / 30 - 0.3), 0.05, +z.in || 0, v => api.upd(o.id, x => { x.zones[zi].in = api.r3(v); }, 'zin' + zi), v => v.toFixed(2) + ' s'));
         if (r && r.audio) g.appendChild(api.segRow('Clip sound', [['on', 'On'], ['off', 'Off']], z.sound === false ? 'off' : 'on', v => api.upd(o.id, x => { if (v === 'off') x.zones[zi].sound = false; else delete x.zones[zi].sound; })));
         api.acts(g, [['Replace footage', () => { ED.replace = { cid: o.id, zone: zi }; ED.panel = 'media'; api.renderPanel(); A.toast('Pick the new footage on the left.'); }], ['Remove footage', () => api.upd(o.id, x => { delete x.zones[zi].c; delete x.zones[zi].in; })]]);
-        if (lay === 'grid') {
+        if (lay === 'grid' || lay === 'carousel') {
           const gc = api.grp(g, 'Image rotation');
-          gc.appendChild(el('p', 'note', 'This cell cycles through its images over time — the one above, then each added image in turn.'));
+          gc.appendChild(el('p', 'note', lay === 'carousel' ? 'This card cycles through its images over time — the one above, then each added image in turn.' : 'This cell cycles through its images over time — the one above, then each added image in turn.'));
           gc.appendChild(api.rangeRow('Each image for', 1, 10, 0.5, z.cycle || 3, v => api.upd(o.id, x => { x.zones[zi].cycle = v; }, 'cy' + zi), v => v.toFixed(1) + ' s'));
           (z.alts || []).forEach((a, ai) => { const r2 = a.c && NX.CLIPS.get(a.c); gc.appendChild(el('p', 'note', (ai + 2) + '. ' + (r2 ? r2.name : 'Removed footage'))); });
           api.acts(gc, [['Add image to the rotation', () => { ED.replace = { cid: o.id, zone: zi, alt: true }; ED.panel = 'media'; api.renderPanel(); A.toast('Pick the next image for this cell.'); }]].concat((z.alts || []).length ? [['Remove last image', () => api.upd(o.id, x => { x.zones[zi].alts.pop(); if (!x.zones[zi].alts.length) delete x.zones[zi].alts; })]] : []));
@@ -211,17 +234,17 @@
         g.appendChild(el('p', 'hint', 'Or drag the card on the preview to move it; drag a corner to resize it.'));
       }
     }
-    if (lay === 'grid') {
+    if (lay === 'grid' || lay === 'carousel') {
       // cell label: optional per cell, off by default — a cell with it off shows just its video or image, nothing else
       const ov = z.overlay || {};
-      const go = api.grp(g, 'Cell label');
-      go.appendChild(api.segRow('Label on this cell', [['on', 'On'], ['off', 'Off']], ov.on ? 'on' : 'off', v => { api.upd(o.id, x => { const s = x.zones[zi]; s.overlay = s.overlay || {}; s.overlay.on = v === 'on'; if (v === 'on') { s.overlay.pos = s.overlay.pos || 'bottom'; s.overlay.style = s.overlay.style || 'chip'; } }); api.renderInspector(); }));
+      const go = api.grp(g, lay === 'carousel' ? 'Card label' : 'Cell label');
+      go.appendChild(api.segRow(lay === 'carousel' ? 'Label on this card' : 'Label on this cell', [['on', 'On'], ['off', 'Off']], ov.on ? 'on' : 'off', v => { api.upd(o.id, x => { const s = x.zones[zi]; s.overlay = s.overlay || {}; s.overlay.on = v === 'on'; if (v === 'on') { s.overlay.pos = s.overlay.pos || 'bottom'; s.overlay.style = s.overlay.style || 'chip'; } }); api.renderInspector(); }));
       if (ov.on) {
         go.appendChild(api.textRow('Label', ov.text || '', v => api.upd(o.id, x => { x.zones[zi].overlay = x.zones[zi].overlay || {}; x.zones[zi].overlay.text = v; }, 'ovt'), { max: 60, lint: true, hint: 'Price, dish name, property or car info — anything that identifies this cell.' }));
         go.appendChild(api.segRow('Position', [['bottom', 'Bottom'], ['top', 'Top']], ov.pos || 'bottom', v => api.upd(o.id, x => { x.zones[zi].overlay = x.zones[zi].overlay || {}; x.zones[zi].overlay.pos = v; })));
         go.appendChild(api.segRow('Style', [['chip', 'Chip'], ['scrim', 'Scrim']], ov.style || 'chip', v => api.upd(o.id, x => { x.zones[zi].overlay = x.zones[zi].overlay || {}; x.zones[zi].overlay.style = v; })));
       } else {
-        go.appendChild(el('p', 'hint', 'Off: the cell shows just its video or image, nothing else.'));
+        go.appendChild(el('p', 'hint', lay === 'carousel' ? 'Off: the card shows just its video or image, nothing else.' : 'Off: the cell shows just its video or image, nothing else.'));
       }
     }
   }
@@ -316,9 +339,9 @@
     }
     // containers: one block on the main track with zones inside it
     h.sec('Containers');
-    h.note('A container is one block on the main track with zones inside it: top and bottom, left and right, a grid of cells, or footage with a card on top. Each zone holds footage, a photo, a colour panel or a graphic card.');
+    h.note('A container is one block on the main track with zones inside it: top and bottom, left and right, a grid of cells, footage with a card on top, or a carousel of cards that take turns in the spotlight. Each zone holds footage, a photo, a colour panel or a graphic card.');
     const cg = el('div', 'ep-grid');
-    for (const [lay, name, sub] of [['vsplit', 'Split container', 'Graphic on top, footage below'], ['hsplit', 'Side-by-side', 'Graphic left, footage right'], ['grid', 'Grid 2×2', 'Four cells, scrolls'], ['overlay', 'Overlay card', 'A card over footage']]) {
+    for (const [lay, name, sub] of [['vsplit', 'Split container', 'Graphic on top, footage below'], ['hsplit', 'Side-by-side', 'Graphic left, footage right'], ['grid', 'Grid 2×2', 'Four cells, scrolls'], ['carousel', 'Carousel', 'Cards take turns in the spotlight'], ['overlay', 'Overlay card', 'A card over footage']]) {
       const b = el('button', 'ep-btn'); b.type = 'button'; b.appendChild(document.createTextNode(name)); b.appendChild(el('small', '', sub)); b.onclick = () => addContainer(lay); cg.appendChild(b);
     }
     box.appendChild(cg);

@@ -132,7 +132,7 @@ function newProject(tpl, o) {
 // ---------------------------------------------------------------- views
 function setView(v) {
   if (S.view === 'work' && v !== 'work' && S.playing) pause();
-  S.view = v; document.body.classList.remove('view-home', 'view-projects', 'view-footage', 'view-work'); document.body.classList.add('view-' + v);
+  S.view = v; document.body.classList.remove('view-home', 'view-projects', 'view-footage', 'view-work', 'view-ads', 'view-schedule'); document.body.classList.add('view-' + v);   // Chunk 4 (ads/scheduling): view-ads/view-schedule must clear like the others, or both sections stack
   document.querySelectorAll('.nav [data-view]').forEach(b => { if (b.dataset.view === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   if (v === 'footage') refreshMeter();
   if (v === 'home') { buildSeason(); buildSig(); buildRecent(); buildIndustries(); }
@@ -982,7 +982,7 @@ async function flush() {
   saving = true; dirty = false; setSave('Saving…');
   p.updatedAt = new Date().toISOString();
   const body = { id: p.id, brand: p.brand || 'dpg', name: p.name, tpl: p.tpl, text: p.text, shot: p.shot, style: p.style || {}, createdAt: p.createdAt, updatedAt: p.updatedAt, by: CAP.uid || null };
-  if (p.tl) body.tl = p.tl; if (p.hol) body.hol = p.hol; if (p.listing) body.listing = p.listing;
+  if (p.tl) body.tl = p.tl; if (p.hol) body.hol = p.hol; if (p.listing) body.listing = p.listing; if (p.deck) body.deck = p.deck;
   try { await CAP.db.doc('projects/' + p.id).set(body); p.saved = true; if (S.proj === p) setSave('Saved', false, '', true); }
   catch (e) { dirty = true; const ro = e && (e.code === 'invalid_argument' || e.code === 'permission_denied' || e.code === 'not_granted');
     setSave(ro ? 'View only' : 'Couldn’t save', true, ro ? 'You can view this studio but not save to it.' : 'Saving failed (' + (e.code || 'error') + '). It will retry.'); if (ro) { saving = false; return; } }
@@ -1232,7 +1232,7 @@ async function exportBlob(prog) {
 async function saveProjectDoc(p) {
   if (!CAP.db) throw new Error('Saving works when the studio is opened on claude.ai.'); p.updatedAt = new Date().toISOString();
   const body = { id: p.id, brand: p.brand || 'dpg', name: p.name, tpl: p.tpl, text: p.text, shot: p.shot, style: p.style || {}, createdAt: p.createdAt, updatedAt: p.updatedAt, by: CAP.uid || null };
-  if (p.tl) body.tl = p.tl; if (p.hol) body.hol = p.hol; if (p.listing) body.listing = p.listing;
+  if (p.tl) body.tl = p.tl; if (p.hol) body.hol = p.hol; if (p.listing) body.listing = p.listing; if (p.deck) body.deck = p.deck;
   await CAP.db.doc('projects/' + p.id).set(body); p.saved = true;
 }
 const XHOOK = { audio: null, check: null };

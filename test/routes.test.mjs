@@ -86,6 +86,7 @@ const exportOne = (await import('../api/exports/[id].js')).default;
 const exportFile = (await import('../api/exports/[id]/file.js')).default;
 const importBatch = (await import('../api/import-batch.js')).default;
 const storage = (await import('../api/storage.js')).default;
+const { validateDeck, deckToTL } = await import('../api/_lib/deck.js');
 const { isAuthorized } = await import('../middleware.js');
 const middlewareDefault = (await import('../middleware.js')).default;
 
@@ -358,6 +359,252 @@ await t("POST action 'fail' marks a job failed", async () => {
   assertEq(res.statusCode, 200);
   assertEq(JSON.parse(res.body).job.status, 'failed');
   assertEq(JSON.parse(res.body).job.error, 'browser crashed');
+});
+
+console.log('deck model + stills exports');
+const deck3 = {
+  move: 'ring', size: 'tall', crad: 24,
+  slides: [
+    { headline: 'Backyards, built right', hi: 'built right', body: 'Design-build outdoor living.', kicker: 'DPG OUTDOOR LIVING', image: 'cabc', spot: 2 },
+    { headline: 'Pools and patios', body: 'Second slide.', spot: 3 },
+    { headline: 'Book a consult', body: 'Call us.', kicker: 'DPG', spot: 5 },
+  ],
+};
+await t('validateDeck: valid deck normalizes defaults', async () => {
+  const v = validateDeck({ slides: [{ headline: 'Hi' }] });
+  assertEq(v.ok, true);
+  assertEq(v.deck.move, 'slide');
+  assertEq(v.deck.size, 'small');
+  assertEq(v.deck.crad, 48);
+  assertEq(v.deck.slides[0].spot, 3);
+  assertEq(v.deck.slides[0].id, 's1');
+  assertEq(v.deck.slides[0].bg, 'ink');
+});
+await t('validateDeck: rejects bad decks', async () => {
+  const bad = [
+    { slides: [] },
+    { slides: Array.from({ length: 21 }, () => ({ headline: 'x' })) },
+    { move: 'spin', slides: [{ headline: 'x' }] },
+    { size: 'huge', slides: [{ headline: 'x' }] },
+    { crad: 121, slides: [{ headline: 'x' }] },
+    { slides: [{ headline: 'x'.repeat(91) }] },
+    { slides: [{ headline: 'x', body: 'y'.repeat(281) }] },
+    { slides: [{ headline: 'x', kicker: 'k'.repeat(41) }] },
+    { slides: [{ headline: 'x', spot: 0.4 }] },
+    { slides: [{ headline: 'x', spot: 31 }] },
+    { slides: [{ headline: 'x', image: 123 }] },
+    { slides: [{ headline: 'x', bg: 'neon' }] },
+    { slides: [{ headline: 'x', fit: 'zoom' }] },
+    'not-an-object',
+  ];
+  for (const d of bad) {
+    const v = validateDeck(d);
+    assertEq(v.ok, false, 'should reject ' + JSON.stringify(d).slice(0, 60));
+    assert(typeof v.error === 'string' && v.error.length > 0, 'error message present');
+  }
+});
+await t('validateDeck: hi kept when a substring, dropped otherwise', async () => {
+  const v = validateDeck({ slides: [{ headline: 'Backyards, built right', hi: 'built right' }, { headline: 'Plain', hi: 'missing' }] });
+  assertEq(v.ok, true);
+  assertEq(v.deck.slides[0].hi, 'built right');
+  assertEq(v.deck.slides[1].hi, '');
+});
+await t('deckToTL: one carousel container + kinetic end card + logobug', async () => {
+  const tl = deckToTL(validateDeck(deck3).deck, 'dpg');
+  assertEq(tl.v, 1);
+  assertEq(tl.main.length, 2);
+  const c = tl.main[0];
+  assertEq(c.type, 'container'); assertEq(c.layout, 'carousel');
+  assertEq(c.ctype, 'ring'); assertEq(c.csize, 'tall'); assertEq(c.crad, 24);
+  assertEq(c.d, 10); // 2 + 3 + 5
+  assertEq(c.zones.length, 3);
+  assert(c.zones.every((z) => z.kind === 'slide'), 'all zones are slides');
+  assertEq(c.zones[0].spot, 2); assertEq(c.zones[2].spot, 5);
+  assertEq(c.zones[0].headline, 'Backyards, built right');
+  assertEq(tl.main[1].type, 'end'); assertEq(tl.main[1].style, 'kinetic'); assertEq(tl.main[1].d, 4);
+  assertEq(tl.layers.length, 1);
+  assertEq(tl.layers[0].type, 'logobug'); assertEq(tl.layers[0].t0, 0); assertEq(tl.layers[0].d, 10);
+  assertEq(tl.music.bed, 'lounge');
+});
+await t("deckToTL: image slides fit 'blur'; 'fill' only off-DPG when explicit", async () => {
+  const withImg = validateDeck({ slides: [{ headline: 'A', image: 'cabc' }, { headline: 'B', image: 'cdef', fit: 'fill' }] }).deck;
+  const dpg = deckToTL(withImg, 'dpg');
+  assertEq(dpg.main[0].zones[0].fit, 'blur');
+  assertEq(dpg.main[0].zones[1].fit, 'blur'); // DPG: explicit fill is overridden
+  const web = deckToTL(withImg, 'webflix');
+  assertEq(web.main[0].zones[1].fit, 'fill');
+  const noImg = deckToTL(validateDeck({ slides: [{ headline: 'A' }] }).deck, 'dpg');
+  assert(!('fit' in noImg.main[0].zones[0]), 'no fit on text-only slide');
+});
+let deckProjectId;
+await t('POST /api/projects with deck -> 201, kind deck, tpl free, tl derived', async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { deck: deck3, brand: 'dpg', name: 'Deck · Test' } }), res);
+  assertEq(res.statusCode, 201);
+  const j = JSON.parse(res.body);
+  assertEq(j.project.kind, 'deck');
+  assertEq(j.project.tpl, 'free');
+  assertEq(j.project.brand, 'dpg');
+  assertEq(j.project.name, 'Deck · Test');
+  assertEq(j.project.tl.main[0].ctype, 'ring');
+  assertEq(j.project.tl.main[0].zones.length, 3);
+  assertEq(j.project.tl.main[0].d, 10);
+  assertEq(j.project.deck.slides.length, 3);
+  deckProjectId = j.project.id;
+});
+await t('POST /api/projects with deck + tl -> body tl is ignored', async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { deck: deck3, tl: { main: [{ id: 'fake', type: 'clip' }] } } }), res);
+  assertEq(res.statusCode, 201);
+  const j = JSON.parse(res.body);
+  assertEq(j.project.tl.main[0].layout, 'carousel');
+  assertEq(j.project.tl.main[0].zones.length, 3);
+});
+await t('POST /api/projects with bad deck -> 400', async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { deck: { move: 'spin', slides: [{ headline: 'x' }] } } }), res);
+  assertEq(res.statusCode, 400);
+});
+await t('POST /api/projects with tl only -> tl stored', async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { templateId: 'free', tl: { v: 1, main: [{ id: 'a', type: 'clip', d: 5 }] } } }), res);
+  assertEq(res.statusCode, 201);
+  const j = JSON.parse(res.body);
+  assertEq(j.project.tl.main[0].id, 'a');
+  assert(!j.project.kind, 'no kind on plain free project');
+});
+await t('POST /api/projects with bad tl -> 400', async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { templateId: 'free', tl: { v: 1 } } }), res);
+  assertEq(res.statusCode, 400);
+});
+await t('PATCH deck replaces deck + re-derives tl, body tl ignored', async () => {
+  const deck2 = { move: 'fade', size: 'wide', crad: 0, slides: [{ headline: 'One', spot: 4 }, { headline: 'Two', spot: 6 }] };
+  const res = mockRes();
+  await projectOne(oper({ method: 'PATCH', query: { id: deckProjectId }, body: { deck: deck2, tl: { main: [{ id: 'fake' }] } } }), res);
+  assertEq(res.statusCode, 200);
+  const j = JSON.parse(res.body);
+  assertEq(j.project.kind, 'deck');
+  assertEq(j.project.tl.main[0].ctype, 'fade');
+  assertEq(j.project.tl.main[0].csize, 'wide');
+  assertEq(j.project.tl.main[0].d, 10);
+  assertEq(j.project.tl.main[0].zones.length, 2);
+  assertEq(j.project.deck.slides.length, 2);
+});
+await t('PATCH tl replaces tl on a plain project', async () => {
+  const res = mockRes();
+  await projectOne(oper({ method: 'PATCH', query: { id: projectId }, body: { tl: { v: 1, main: [{ id: 'b', type: 'clip', d: 2 }] } } }), res);
+  assertEq(res.statusCode, 200);
+  assertEq(JSON.parse(res.body).project.tl.main[0].id, 'b');
+});
+await t('PATCH with bad deck -> 400, deck unchanged', async () => {
+  const res = mockRes();
+  await projectOne(oper({ method: 'PATCH', query: { id: deckProjectId }, body: { deck: { slides: [] } } }), res);
+  assertEq(res.statusCode, 400);
+  const get = mockRes(); await projectOne(oper({ query: { id: deckProjectId } }), get);
+  assertEq(JSON.parse(get.body).project.deck.slides.length, 2);
+});
+await t('GET /api/projects?kind=deck lists only deck projects', async () => {
+  const res = mockRes(); await projects(oper({ query: { kind: 'deck' } }), res);
+  assertEq(res.statusCode, 200);
+  const j = JSON.parse(res.body);
+  assert(j.projects.length >= 1, 'at least one deck');
+  assert(j.projects.every((p) => p.kind === 'deck'), 'all rows are decks');
+  assert(j.projects.some((p) => p.id === deckProjectId), 'deck project in list');
+});
+let stillsJobId;
+await t("POST /api/exports kind 'stills' -> job with slides count + empty files", async () => {
+  const res = mockRes();
+  await exportsList(oper({ method: 'POST', body: { projectId: deckProjectId, kind: 'stills' } }), res);
+  assertEq(res.statusCode, 201);
+  const j = JSON.parse(res.body);
+  assertEq(j.job.kind, 'stills');
+  assertEq(j.job.status, 'queued');
+  assertEq(j.job.slides, 2); // deck was patched to 2 slides
+  assertEq(JSON.stringify(j.job.files), '[]');
+  stillsJobId = j.job.id;
+});
+await t("POST /api/exports kind 'stills' on a non-deck project -> 400", async () => {
+  const res = mockRes();
+  await exportsList(oper({ method: 'POST', body: { projectId, kind: 'stills' } }), res);
+  assertEq(res.statusCode, 400);
+});
+await t("POST /api/exports kind 'bogus' -> 400", async () => {
+  const res = mockRes();
+  await exportsList(oper({ method: 'POST', body: { projectId, kind: 'bogus' } }), res);
+  assertEq(res.statusCode, 400);
+});
+await t("stills upload-url: slide 0 -> presigned PNG PUT, records the slide entry", async () => {
+  const res = mockRes();
+  await exportOne(oper({ method: 'POST', query: { id: stillsJobId }, body: { action: 'upload-url', slide: 0 } }), res);
+  assertEq(res.statusCode, 200);
+  const j = JSON.parse(res.body);
+  assertEq(j.key, `exports/${stillsJobId}-s0.png`);
+  assertEq(j.slide, 0);
+  assert(j.uploadUrl.includes('X-Amz-Signature='), 'upload is signed');
+  const get = mockRes(); await exportOne(oper({ query: { id: stillsJobId } }), get);
+  const job = JSON.parse(get.body).job;
+  assertEq(job.files.length, 1);
+  assertEq(job.files[0].slide, 0);
+  assertEq(job.files[0].key, `exports/${stillsJobId}-s0.png`);
+});
+await t('stills upload-url: out-of-range slide -> 400; slide on video job -> 400', async () => {
+  let res = mockRes();
+  await exportOne(oper({ method: 'POST', query: { id: stillsJobId }, body: { action: 'upload-url', slide: 2 } }), res);
+  assertEq(res.statusCode, 400);
+  res = mockRes();
+  await exportOne(oper({ method: 'POST', query: { id: stillsJobId }, body: { action: 'upload-url', slide: -1 } }), res);
+  assertEq(res.statusCode, 400);
+  res = mockRes(); await exportsList(oper({ method: 'POST', body: { projectId } }), res);
+  const vidJob = JSON.parse(res.body).job.id;
+  res = mockRes();
+  await exportOne(oper({ method: 'POST', query: { id: vidJob }, body: { action: 'upload-url', slide: 0 } }), res);
+  assertEq(res.statusCode, 400);
+});
+await t("stills 'complete' with a missing slide -> 409", async () => {
+  // Slide 0's upload-url was issued but no PNG was PUT yet.
+  const res = mockRes();
+  await exportOne(oper({ method: 'POST', query: { id: stillsJobId }, body: { action: 'complete' } }), res);
+  assertEq(res.statusCode, 409);
+  assert(JSON.parse(res.body).error.includes('0'), 'missing slide 0 named');
+});
+await t("stills 'complete' after all slide PNGs -> done with downloadUrls", async () => {
+  store.set(`exports/${stillsJobId}-s0.png`, { body: Buffer.alloc(1111, 0), contentType: 'image/png' });
+  store.set(`exports/${stillsJobId}-s1.png`, { body: Buffer.alloc(2222, 0), contentType: 'image/png' });
+  const res = mockRes();
+  await exportOne(oper({ method: 'POST', query: { id: stillsJobId }, body: { action: 'complete' } }), res);
+  assertEq(res.statusCode, 200);
+  const j = JSON.parse(res.body).job;
+  assertEq(j.status, 'done');
+  assertEq(j.fileSize, 3333);
+  assertEq(j.downloadUrls.length, 2);
+  assertEq(j.downloadUrls[0], `/api/exports/${stillsJobId}/file?slide=0`);
+  const get = mockRes(); await exportOne(oper({ query: { id: stillsJobId } }), get);
+  assertEq(JSON.parse(get.body).job.downloadUrls.length, 2);
+});
+await t('stills file: ?slide=1 -> 302 to signed PNG GET; no slide -> downloadUrls[]', async () => {
+  let res = mockRes(); await exportFile(oper({ query: { id: stillsJobId, slide: '1' } }), res);
+  assertEq(res.statusCode, 302);
+  assert(res.headers.location.includes('X-Amz-Signature='), 'slide url is signed');
+  assert(res.headers.location.includes(`exports%2F${stillsJobId}-s1.png`) || res.headers.location.includes(`exports/${stillsJobId}-s1.png`), 'slide 1 key');
+  res = mockRes(); await exportFile(oper({ query: { id: stillsJobId } }), res);
+  assertEq(res.statusCode, 200);
+  const j = JSON.parse(res.body);
+  assertEq(j.downloadUrls.length, 2);
+  assert(j.downloadUrls[0].includes('X-Amz-Signature='), 'downloadUrls are signed');
+});
+await t('stills file: ?slide=9 -> 400', async () => {
+  const res = mockRes(); await exportFile(oper({ query: { id: stillsJobId, slide: '9' } }), res);
+  assertEq(res.statusCode, 400);
+});
+await t("stills 'fail' marks the job failed", async () => {
+  let res = mockRes(); await exportsList(oper({ method: 'POST', body: { projectId: deckProjectId, kind: 'stills' } }), res);
+  const jid = JSON.parse(res.body).job.id;
+  res = mockRes();
+  await exportOne(oper({ method: 'POST', query: { id: jid }, body: { action: 'fail', error: 'renderer timed out' } }), res);
+  assertEq(res.statusCode, 200);
+  assertEq(JSON.parse(res.body).job.status, 'failed');
+  assertEq(JSON.parse(res.body).job.error, 'renderer timed out');
 });
 
 console.log('middleware default export (operator + api 401)');

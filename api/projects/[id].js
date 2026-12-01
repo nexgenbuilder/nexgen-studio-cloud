@@ -1,14 +1,23 @@
 // Operator API — one project.
 //   GET   /api/projects/<id>   full project document
-//   PATCH /api/projects/<id>   merge text / shot / style maps, rename
-//         { name?, text?, shot?, style? } -> { project }
+//   PATCH /api/projects/<id>   merge text / shot / style maps, rename,
+//         replace tl, replace deck
+//         { name?, text?, shot?, style?, tl?, deck? } -> { project }
+// Shot values are { c: clipId, in: seconds } (the studio's own shape);
+// text values are strings. PATCH merges per-key into the existing maps —
+// it never wipes fields the caller did not mention. tl replaces wholesale
+// (must be an object with a `main` array). deck replaces wholesale and
+// re-derives tl server-side; a body tl is IGNORED when deck is present
+// (the server derivation wins — see api/_lib/deck.js).
 // Shot values are { c: clipId, in: seconds } (the studio's own shape);
 // text values are strings. PATCH merges per-key into the existing maps —
 // it never wipes fields the caller did not mention.
 // Auth: browser password cookie OR `Authorization: Bearer <NX_OPERATOR_KEY>`.
 import { getDb, putDb, isAuthenticated, unauthorized, sendJson, sendError, readJsonBody } from '../_lib/r2.js';
+import { validateDeck, deckToTL } from '../_lib/deck.js';
 
 function isObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
+function validTl(tl) { return isObj(tl) && Array.isArray(tl.main); }
 
 export default async function handler(req, res) {
   if (!isAuthenticated(req)) return unauthorized(res);
@@ -37,6 +46,19 @@ export default async function handler(req, res) {
       if (body.style !== undefined) {
         if (!isObj(body.style)) return sendError(res, 400, 'style must be an object');
         project.style = { ...(project.style || {}), ...body.style };
+      }
+      if (body.deck !== undefined) {
+        // Deck replaces wholesale; tl is re-derived server-side and any
+        // body tl is ignored — the server derivation wins.
+        const v = validateDeck(body.deck);
+        if (!v.ok) return sendError(res, 400, v.error);
+        project.deck = v.deck;
+        project.kind = 'deck';
+        project.tpl = 'free';
+        project.tl = deckToTL(v.deck, project.brand);
+      } else if (body.tl !== undefined) {
+        if (!validTl(body.tl)) return sendError(res, 400, 'tl must be an object with a main array');
+        project.tl = body.tl;
       }
       project.updatedAt = new Date().toISOString();
       docs[key] = project;

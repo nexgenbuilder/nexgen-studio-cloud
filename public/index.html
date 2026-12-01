@@ -129,7 +129,34 @@ body.view-work .nav, body.view-work #brandBtn, body.view-work #createBtn, body.v
 
 /* ---------- views ---------- */
 .view { display: none; }
-body.view-home #vHome, body.view-projects #vProjects, body.view-footage #vFootage { display: block; }
+body.view-home #vHome, body.view-projects #vProjects, body.view-footage #vFootage, body.view-ads #vAds, body.view-schedule #vSchedule { display: block; }
+/* ads + scheduling views (Chunk 4) */
+.ads-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+.metric { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+.metric b { display: block; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.metric span { font-size: 12px; color: var(--mute); font-weight: 600; }
+.ads-card { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; background: var(--surface); margin-bottom: 10px; cursor: pointer; }
+.ads-card:hover { border-color: var(--accent-line); }
+.ads-card h3 { margin: 0 0 4px; font-size: 16px; }
+.ads-card p { margin: 2px 0; color: var(--mute); font-size: 13px; }
+.ads-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.ads-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0 16px; font-variant-numeric: tabular-nums; }
+.ads-table th, .ads-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ads-table th { color: var(--mute); font-size: 12px; font-weight: 600; }
+.ads-table td.num, .ads-table th.num { text-align: right; }
+.badge-sample { font-size: 11px; font-weight: 700; letter-spacing: .5px; color: #7a5b00; background: #ffe9a8; border-radius: 99px; padding: 3px 8px; }
+.winner { border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; margin: 12px 0; font-size: 14px; }
+.ads-form { border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: var(--surface); margin: 16px 0; }
+.ads-form h3 { margin: 0 0 12px; font-size: 15px; }
+.ads-form .frow { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.ads-err { color: var(--bad); font-size: 13px; margin: 8px 0; }
+.ads-note { color: var(--dim); font-size: 12.5px; margin: 8px 0; }
+.day-group { margin-bottom: 18px; }
+.day-group > h3 { margin: 0 0 8px; font-size: 15px; }
+.sched-item { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface); margin-bottom: 8px; }
+.sched-item h4 { margin: 0 0 4px; font-size: 14.5px; }
+.sched-item p { margin: 2px 0; color: var(--mute); font-size: 13px; }
+.sched-item .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 body.view-work #vWork { display: grid; }
 .page { max-width: 1360px; margin: 0 auto; padding: 24px max(24px, env(safe-area-inset-right, 0px)) 80px max(24px, env(safe-area-inset-left, 0px)); }
 .hero { background: var(--hero); border: 1px solid var(--line); border-radius: 24px; padding: 40px 40px 30px; box-shadow: var(--sh-1); }
@@ -581,6 +608,8 @@ body.mode-edit .stage-top #toEditBtn { display: none; }
       <button type="button" data-view="home" aria-current="page">Home</button>
       <button type="button" data-view="projects">Projects</button>
       <button type="button" data-view="footage">Footage</button>
+      <button type="button" data-view="ads">Ads</button>
+      <button type="button" data-view="schedule">Schedule</button>
       <button type="button" id="navBrand">Brand kit</button>
     </nav>
     <div class="wbar">
@@ -659,6 +688,16 @@ body.mode-edit .stage-top #toEditBtn { display: none; }
       <div class="selbar" id="footSelBar" hidden><span id="footSelTxt">Tap footage to select it</span><span class="grow"></span><button class="btn sm danger" id="footSelDel" type="button">Delete selected</button><button class="btn sm" id="footSelCancel" type="button">Cancel</button></div>
       <div class="pk-grid" id="footGrid"></div>
     </div>
+  </section>
+
+  <!-- ===================== ADS ===================== -->
+  <section class="view" id="vAds" aria-label="Ads">
+    <div class="page" id="adsRoot"></div>
+  </section>
+
+  <!-- ===================== SCHEDULE ===================== -->
+  <section class="view" id="vSchedule" aria-label="Schedule">
+    <div class="page" id="schedRoot"></div>
   </section>
 
   <!-- ===================== WORKSPACE ===================== -->
@@ -888,6 +927,9 @@ body.mode-edit .stage-top #toEditBtn { display: none; }
 <script src="js/nx-quick.js"></script>
 <script src="js/nx-place.js"></script>
 <script src="js/nx-split.js"></script>
+<script src="js/nx-deck.js"></script>
+<script src="js/nx-ads.js"></script>
+<script src="js/nx-schedule.js"></script>
 <script src="js/nx-brandbar.js"></script>
 <script src="js/nx-pro.js"></script>
 <script src="js/nx-voice.js"></script>

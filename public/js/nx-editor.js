@@ -353,7 +353,7 @@ function labelOf(it) {
   if (it.type === 'tpl') { const T = A.TPL(it.tpl); return T ? T.name : it.tpl; }
   if (it.type === 'end') return 'Ending · ' + (it.style || 'kinetic');
   if (it.type === 'card') return 'Card · ' + ((CARDS.find(c => c[0] === it.bg) || [0, 'Ink'])[1]);
-  if (it.type === 'container') { const l = it.layout || 'vsplit'; if (l === 'grid') return 'Grid · ' + (it.cols || 2) + '×' + (it.rows || 2); if (l === 'hsplit') return 'Side-by-side'; if (l === 'overlay') return 'Overlay card'; return 'Split container'; }
+  if (it.type === 'container') { const l = it.layout || 'vsplit'; if (l === 'grid') return 'Grid · ' + (it.cols || 2) + '×' + (it.rows || 2); if (l === 'carousel') return 'Carousel · ' + ({ slide: 'Slide', fade: 'Fade', coverflow: 'Coverflow', ring: 'Ring', stack: 'Stack', marquee: 'Marquee' }[it.ctype || 'slide'] || 'Slide') + ' · ' + ({ small: 'Small', tall: 'Tall', wide: 'Wide' }[it.csize || 'small'] || 'Small'); if (l === 'hsplit') return 'Side-by-side'; if (l === 'overlay') return 'Overlay card'; return 'Split container'; }
   if (it.kind === 'text' && it.style === 'type') return (it.text || 'Text').replace(/\n/g, ' ');
   if (it.kind === 'mg') { const e = K9.EL[it.type]; return e ? e.name + (it.text && typeof it.text === 'string' ? ' · ' + it.text : '') : it.type; }
   if (it.kind === 'text') return (it.text || (TEXTS.find(x => x.style === it.style) || TEXTS[0]).name).replace(/\n/g, ' ');
@@ -689,8 +689,19 @@ function drawOv() {
         og.fillStyle = '#fff'; og.font = '700 22px Mont, sans-serif'; og.textAlign = 'left'; og.textBaseline = 'top';
         og.fillText('DRAG THE SEAM TO RESIZE', 24, cz.seam.horiz ? cz.seam.y + 30 : 24);
       }
-      if ((co.layout || 'vsplit') === 'grid') { const z = cz.zones.find(z => z.cell === ED.selZone); if (z) { og.strokeRect(z.rect[0] - 8, z.rect[1] - 8, z.rect[2] + 16, z.rect[3] + 16); og.setLineDash([]); } }
+      if ((co.layout || 'vsplit') === 'grid' || (co.layout || 'vsplit') === 'carousel') { const z = cz.zones.find(z => z.cell === ED.selZone || z.card === ED.selZone); if (z) { og.strokeRect(z.rect[0] - 8, z.rect[1] - 8, z.rect[2] + 16, z.rect[3] + 16); og.setLineDash([]); } }
       return;
+    }
+  }
+  // ---- progress dots under every carousel on screen right now — preview only, this canvas never exports ----
+  if (window.FREE && FREE.containerZones) {
+    for (const it of TL().main) {
+      if (it.type !== 'container' || (it.layout || 'vsplit') !== 'carousel') continue;
+      const cb = builtOf(it.id); if (!cb || !(S.t >= cb.start && S.t < cb.start + cb.d)) continue;
+      const cz = FREE.containerZones(it, S.t - cb.start), win = cz.win, n = cz.n, ac = ED.ac || (ED.ac = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff6500');
+      if (!win || n < 2) continue;
+      const r = 7, gap = 22, w = n * (r * 2) + (n - 1) * gap, x0 = win[0] + (win[2] - w) / 2 + r, y = win[1] + win[3] + 30;
+      for (let i = 0; i < n; i++) { og.beginPath(); og.arc(x0 + i * (r * 2 + gap), y, r, 0, 7); og.fillStyle = i === cz.idx ? ac : 'rgba(255,255,255,0.45)'; og.fill(); }
     }
   }
   if (!L || !(S.t >= L.t0 && S.t < L.t0 + L.d) || L.type === 'progress') return;
@@ -730,7 +741,7 @@ scr.addEventListener('pointerdown', e => {
           if (d < 30) { ED.cdrag = { mode: 'cseam', id: co.id, orig: { ratio: co.ratio || 0.5 }, before: JSON.stringify(TL()), moved: false, label: 'Move split' }; scr.setPointerCapture(e.pointerId); return; }
         }
         const zhit = cz.zones.find(z => x >= z.rect[0] && x <= z.rect[0] + z.rect[2] && y >= z.rect[1] && y <= z.rect[1] + z.rect[3]);
-        if (zhit) { ED.selZone = zhit.cell !== undefined ? zhit.cell : (zhit.key === 'top' || zhit.key === 'left' || zhit.key === 'base' ? 0 : 1); renderInspector(); drawOv(); return; }
+        if (zhit) { ED.selZone = zhit.card !== undefined ? zhit.card : zhit.cell !== undefined ? zhit.cell : (zhit.key === 'top' || zhit.key === 'left' || zhit.key === 'base' ? 0 : 1); renderInspector(); drawOv(); return; }
       }
     }
     // no layer hit: an element of the template block under the playhead, active right now?
@@ -1197,7 +1208,18 @@ function clipBuf(id) {   // a clip's own soundtrack, decoded once (null when it 
 function voiceOf(t, f, dur) {   // clips playing their own sound: [start, offset in the clip, length, volume, clip]
   const out = [], has = (c, o) => { const r = NX.CLIPS.get(c); return r && r.audio && o.sound !== false && !K13.timed(o); };   // a clip whose speed was changed plays silent
   if (f) for (const m of f.M) if (m.type === 'clip' && !m.missing && has(m.c, m)) out.push([m.start, +m.in || 0, m.d, m.vol === undefined ? 1 : +m.vol, m.c]);
-  if (f) for (const m of f.M) if (m.type === 'container' && Array.isArray(m.zones)) for (const z of m.zones) if (z && z.kind === 'clip' && has(z.c, z)) out.push([m.start, +z.in || 0, m.d, z.vol === undefined ? 1 : +z.vol, z.c]);   // a container zone's footage speaks for the container's length
+  if (f) for (const m of f.M) if (m.type === 'container' && Array.isArray(m.zones)) {
+    if (m.layout === 'carousel' && window.FREE && FREE.carouselSpots) {
+      // only the spotlight card's sound plays, and only while it holds the spotlight — once per loop. A marquee
+      // has no spotlight, so its cards stay silent.
+      const { spots, starts, total } = FREE.carouselSpots(m);
+      for (let cyc = 0; cyc * total < m.d; cyc++) for (let i = 0; i < m.zones.length; i++) {
+        const z = m.zones[i]; if (!z || z.kind !== 'clip' || !has(z.c, z)) continue;
+        const st = m.start + cyc * total + starts[i], len = Math.min(spots[i], m.start + m.d - st);
+        if (len > 0.05) out.push([st, +z.in || 0, len, z.vol === undefined ? 1 : +z.vol, z.c]);
+      }
+    } else for (const z of m.zones) if (z && z.kind === 'clip' && has(z.c, z)) out.push([m.start, +z.in || 0, m.d, z.vol === undefined ? 1 : +z.vol, z.c]);   // a container zone's footage speaks for the container's length
+  }
   for (const L of t.layers) if (L.kind === 'seg' && L.c && has(L.c, L) && L.t0 < dur) out.push([L.t0, +L.in || 0, Math.min(L.d, dur - L.t0), L.vol === undefined ? 1 : +L.vol, L.c]);
   for (const L of t.layers) if (L.kind === 'pip' && L.sound === true && L.c && has(L.c, L) && L.t0 < dur) out.push([L.t0, +L.in || 0, Math.min(L.d, dur - L.t0), L.vol === undefined ? 1 : +L.vol, L.c]);   // V22: an avatar or presenter speaks
   return out;

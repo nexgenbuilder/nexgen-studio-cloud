@@ -29,6 +29,8 @@ export function newJobId() {
 
 export function jobKey(id) { return JOB_PREFIX + id + '.json'; }
 export function jobFileKey(id) { return JOB_PREFIX + id + '.mp4'; }
+// Stills jobs (deck exports): one PNG per slide, exports/<id>-s<i>.png.
+export function jobSlideKey(id, i) { return JOB_PREFIX + id + '-s' + i + '.png'; }
 
 async function readJson(client, key) {
   const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
@@ -83,6 +85,17 @@ export async function jobFileExists(id, s3) {
   const client = s3 || getS3();
   try {
     const h = await client.send(new HeadObjectCommand({ Bucket: bucket(), Key: jobFileKey(id) }));
+    return { exists: true, size: h.ContentLength || 0 };
+  } catch (e) {
+    if (e && (e.name === 'NotFound' || e.$metadata?.httpStatusCode === 404)) return { exists: false, size: 0 };
+    throw e;
+  }
+}
+
+export async function jobSlideExists(id, i, s3) {
+  const client = s3 || getS3();
+  try {
+    const h = await client.send(new HeadObjectCommand({ Bucket: bucket(), Key: jobSlideKey(id, i) }));
     return { exists: true, size: h.ContentLength || 0 };
   } catch (e) {
     if (e && (e.name === 'NotFound' || e.$metadata?.httpStatusCode === 404)) return { exists: false, size: 0 };

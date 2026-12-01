@@ -183,11 +183,12 @@ STUDIO_REG['free'] = (() => {
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(R[0], R[1], R[2], R[3]); ctx.clip(); ctx.drawImage(sc, 0, 0); ctx.restore();
   }
   let MAINR = null;   // while the screen is split: the main track's rect (clips draw straight into it)
-  function drawInto(c, ts, R, fit, fx, fy, z, bg) {   // footage into a rect: fill (cover, with focus and zoom) or whole (blurred or plain behind)
+  function drawInto(c, ts, R, fit, fx, fy, z, bg, fo) {   // footage into a rect: fill (cover, with focus and zoom) or whole (blurred or plain behind)
     const q = R[2] * R[3] <= 700 * 1000 ? 'h' : 'f', clip = () => { ctx.rect(R[0], R[1], R[2], R[3]); };
-    if (fit === 'fill') { fsrc(c, ts, { rect: R, fit: 'cover', z: Math.max(1, +z || 1), cx: fx === undefined ? 0.5 : +fx, cy: fy === undefined ? 0.5 : +fy, q, clip }); if (CX) K13.wash(R, CX.g); return; }
+    const fopts = fo ? { alpha: fo.alpha, rot: fo.rot, s: fo.s } : null;
+    if (fit === 'fill') { fsrc(c, ts, Object.assign({ rect: R, fit: 'cover', z: Math.max(1, +z || 1), cx: fx === undefined ? 0.5 : +fx, cy: fy === undefined ? 0.5 : +fy, q, clip }, fopts)); if (CX) K13.wash(R, CX.g); return; }
     if (fit === 'blur') blurIn(c, ts, R); else if (!VID.collecting) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = bg === 'paper' ? PAPER : bg === 'accent' ? OR : BLK; ctx.fillRect(R[0], R[1], R[2], R[3]); ctx.restore(); }
-    const wr = K3.wholeIn(c, R); fsrc(c, ts, { rect: wr, fit: 'cover', q, clip }); if (CX) K13.wash(wr, CX.g);
+    const wr = K3.wholeIn(c, R); fsrc(c, ts, Object.assign({ rect: wr, fit: 'cover', q, clip }, fopts)); if (CX) K13.wash(wr, CX.g);
   }
   function drawSeg(L, t, R, round, alpha) {
     if (R[3] < 2 || R[2] < 2) return;
@@ -204,7 +205,8 @@ STUDIO_REG['free'] = (() => {
   // ---------------- containers ----------------
   // One model for every container: a main-track item {type:'container', layout, zones}.
   // layout: 'vsplit' (top over bottom) | 'hsplit' (left beside right) | 'grid' (rows x cols of cells) | 'overlay'
-  // (footage with a card on top). A zone is a slot: {kind:'clip', c, in, fit, fx, fy, z} (footage or a still image)
+  // (footage with a card on top) | 'carousel' (cards take turns in the spotlight — see carouselZones below).
+  // A zone is a slot: {kind:'clip', c, in, fit, fx, fy, z} (footage or a still image)
   // | {kind:'card', card} (a solid colour) | {kind:'graphic', bg, headline, hi, badge, label, art} (a graphic/text card,
   // like the reference's top half: headline with a highlighted part, a badge pill, a label box, a vector picture).
   // Grid scroll is a time-driven property: offset = speed * local time, wrapped so the grid never runs out of cells —
@@ -213,6 +215,7 @@ STUDIO_REG['free'] = (() => {
   function containerZones(it, lt) {
     const lay = it.layout || 'vsplit', zones = Array.isArray(it.zones) ? it.zones : [];
     const at = i => zones[i] || null;
+    if (lay === 'carousel') { const st = carouselAt(it, lt); return { zones: carouselZones(it, lt, st), seam: null, win: carouselWin(it), idx: st.idx, n: zones.length }; }
     if (lay === 'hsplit') {
       const r = clamp(+it.ratio || 0.5, 0.2, 0.8), lw = Math.round(W * r);
       return { zones: [{ key: 'left', rect: [0, 0, lw, H], slot: at(0) }, { key: 'right', rect: [lw, 0, W - lw, H], slot: at(1) }], seam: { x: lw, horiz: false } };
@@ -240,6 +243,129 @@ STUDIO_REG['free'] = (() => {
       for (let k = -K; k <= K; k++) for (let c = 0; c < C; c++) { const x = g + k * period + ox + c * (cw + g); if (x >= W || x + cw <= 0) continue; for (let r = 0; r < totalRows; r++) { const y = g + r * (ch + g); if (y >= H || y + ch <= 0) continue; cell(r, c, x, y); } }
     } else for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) cell(r, c, g + c * (cw + g), g + r * (ch + g));
     return out;
+  }
+  // ---------------- carousel containers ----------------
+  // A carousel's cards take turns in the spotlight. it.ctype picks the move ('slide' | 'fade' | 'coverflow' | 'ring'
+  // | 'stack' | 'marquee', default 'slide'); it.csize picks the card window ('small' | 'tall' | 'wide', default 'small').
+  // Each zone carries `spot` — seconds in the spotlight (default 2, clamp 0.5..30). The cards run in order and the
+  // sequence loops for as long as the container lasts; total cycle = sum of spots. Everything here is a pure function
+  // of local time lt, so preview and export agree, and the editor hit-test reads the same rects.
+  // Sizes are presets, not free rects: small 760x760 centred, tall 900x1500 (top stays clear of the top 130px),
+  // wide full-width 1080x640 centred vertically.
+  function carouselWin(it) {
+    const s = it.csize || 'small';
+    if (s === 'tall') return [90, 210, 900, 1500];
+    if (s === 'wide') return [0, 640, 1080, 640];
+    return [160, 580, 760, 760];
+  }
+  // corner radius for carousel cards and the window: `crad` px, default 48, clamp 0..120 and never
+  // more than half the shorter side of the rect, so a big radius can never draw a broken path.
+  function carouselRad(it, R) {
+    const r = it && it.crad !== undefined && it.crad !== null && isFinite(+it.crad) ? +it.crad : 48;
+    return Math.min(clamp(r, 0, 120), R[2] / 2, R[3] / 2);
+  }
+  function carouselSpots(it) {
+    const zones = Array.isArray(it.zones) ? it.zones : [];
+    const spots = zones.map(z => clamp(+(z && z.spot) || 2, 0.5, 30));
+    const starts = []; let acc = 0; for (const s of spots) { starts.push(acc); acc += s; }
+    return { spots, starts, total: Math.max(0.5, acc) };
+  }
+  // the cross window at the end of each card's turn, while the next card moves in (seconds)
+  const CAROUSEL_CROSS = { slide: 0.4, fade: 0.5, coverflow: 0.5, ring: 0.5, stack: 0.5, marquee: 0 };
+  function carouselAt(it, lt) {
+    const { spots, starts, total } = carouselSpots(it), n = spots.length;
+    if (!n) return { idx: 0, u: 0, el: 0, p: 0, cross: 0, cycleStart: 0, total, spots, starts };
+    const t0 = Math.max(0, lt), cyc = Math.floor(t0 / total), cycleStart = cyc * total, t = t0 - cycleStart;
+    let idx = n - 1; for (let i = 0; i < n; i++) if (t < starts[i] + spots[i]) { idx = i; break; }
+    const el = t - starts[idx], cross = n > 1 ? (CAROUSEL_CROSS[it.ctype || 'slide'] || 0) : 0;
+    const p = cross > 0 && el > spots[idx] - cross ? E.inOutS(clamp((el - (spots[idx] - cross)) / cross)) : 0;
+    return { idx, u: clamp(el / spots[idx]), el, p, cross, cycleStart, total, spots, starts };
+  }
+  // visible cards at lt: {key, card (zone index), rect, slot, spot (is the spotlight), a (opacity), rot, s (scale),
+  // lt (the zone's own time: spotlight video plays from its `in` as its turn runs; anything else holds its poster frame)}
+  function carouselZones(it, lt, st) {
+    const zones = Array.isArray(it.zones) ? it.zones : [], n = zones.length, win = carouselWin(it);
+    if (!n) return [];
+    const type = it.ctype || 'slide', idx = st.idx, p = st.p, at = i => zones[i] || null;
+    const mod = d => ((d % n) + n) % n;
+    const dist = i => { let d = ((i - idx) % n + n) % n; if (d > n / 2) d -= n; return d; };
+    const spotLt = i => i === idx ? Math.max(0, st.el) : 0;
+    if (type === 'marquee') {
+      // one row of cards scrolling in a loop; direction + speed from it.scroll, like the grid
+      const sc = it.scroll && typeof it.scroll === 'object' ? it.scroll : {};
+      const dir = sc.dir === 'right' ? 1 : -1, sp = clamp(+sc.speed || 120, 0, 600);
+      const cw = Math.min(win[3] * 0.75, win[2]), step = cw + 24, period = Math.max(1, n * step), ox = dir * sp * lt;
+      const out = [], k0 = Math.floor((win[0] - ox) / period) - 1, k1 = Math.ceil((win[0] + win[2] - ox) / period) + 1;
+      for (let k = k0; k <= k1; k++) for (let i = 0; i < n; i++) {
+        const x = win[0] + k * period + ox + i * step;
+        if (x + cw < win[0] || x > win[0] + win[2]) continue;
+        out.push({ key: 'card' + i + '_' + k, card: i, rect: [x, win[1], cw, win[3]], slot: at(i), spot: false, lt });
+      }
+      return out;
+    }
+    if (type === 'fade') {
+      const out = [{ key: 'card' + idx, card: idx, rect: win.slice(), slot: at(idx), spot: true, a: 1 - p, lt: spotLt(idx) }];
+      if (p > 0) { const nx = mod(idx + 1); out.push({ key: 'card' + nx, card: nx, rect: win.slice(), slot: at(nx), spot: false, a: p, lt: 0 }); }
+      return out;
+    }
+    if (type === 'stack') {
+      // cards stacked with a small offset; the top card flies off (left + fade) at its change and the next rises
+      const seen = new Set(), depths = [];
+      for (let d = 0; d <= 2; d++) { const i = mod(idx + d); if (seen.has(i)) continue; seen.add(i); depths.push(d); }
+      const out = [];
+      for (let k = depths.length - 1; k >= 0; k--) {
+        const d = depths[k], i = mod(idx + d), dd = Math.max(0, d - p);
+        out.push({ key: 'card' + i, card: i, rect: [win[0] + dd * 16, win[1] + dd * 16, win[2], win[3]], slot: at(i), spot: d === 0, a: d === 0 ? 1 - p : 1, s: Math.pow(0.96, dd), lt: spotLt(i) });
+      }
+      if (p > 0) { const top = out[out.length - 1]; top.rect = [top.rect[0] - p * win[2] * 0.7, top.rect[1] - p * 140, top.rect[2], top.rect[3]]; }
+      return out;
+    }
+    if (type === 'ring') {
+      // a ring of cards turning to face the viewer — the 3D Carousel template (ringx) faked in 2D: each card
+      // sits on a horizontal ring; the ring turns one step (eased, p) in the cross window at the end of each
+      // spotlight turn, bringing the next card front-centre. Cards recede along the arc — smaller, tilted,
+      // dimmed, rising slightly toward the back — and the far side hides behind the front card. Never
+      // mirrored: a card past the back of the ring is drawn small and dim, never flipped.
+      const TAU = Math.PI * 2, step = TAU / n;
+      const peek = 90, cw = win[2] - 2 * peek, ch = win[3], cx = win[0] + win[2] / 2, Rx = cw * 0.72;
+      const rows = [];
+      for (let i = 0; i < n; i++) { const o = dist(i) - p, ph = o * step; rows.push({ i, ph, z: Math.cos(ph) }); }
+      rows.sort((a, b) => a.z - b.z);   // far side first, spotlight card on top
+      return rows.map(({ i, ph, z }) => {
+        const depth = (z + 1) / 2;   // 1 at the front, 0 at the back
+        return {
+          key: 'card' + i, card: i,
+          rect: [cx + Rx * Math.sin(ph) - cw / 2, win[1] - (1 - z) * ch * 0.04, cw, ch],
+          slot: at(i), spot: i === idx,
+          a: Math.max(0.3, 0.35 + 0.65 * depth),
+          rot: 0.14 * Math.sin(ph),
+          s: 0.55 + 0.45 * depth,
+          lt: spotLt(i),
+        };
+      });
+    }
+    // slide and coverflow: the spotlight card sits centred in the window with its neighbours peeking in from the edges
+    const peek = 90, gap = 24, cw = win[2] - 2 * peek, ch = win[3];
+    const spacing = type === 'coverflow' ? cw * 0.62 + gap : cw + gap;
+    const list = [];
+    if (type === 'coverflow') { for (let d = -2; d <= 2; d++) list.push(mod(idx + d)); }
+    else { list.push(mod(idx - 1), mod(idx + 1), idx); }
+    const seen = new Set(), rows = [];
+    for (const i of list) { if (seen.has(i)) continue; seen.add(i); rows.push({ i, o: dist(i) - p }); }
+    if (type === 'coverflow') rows.sort((a, b) => Math.abs(b.o) - Math.abs(a.o));   // farthest first, spotlight on top
+    return rows.map(({ i, o }) => {
+      const e = { key: 'card' + i, card: i, rect: [win[0] + peek + o * spacing, win[1], cw, ch], slot: at(i), spot: i === idx, lt: spotLt(i) };
+      if (type === 'coverflow') { const ao = Math.abs(o); e.s = 1 - 0.2 * Math.min(1, ao); e.rot = 0.1 * clamp(o, -1, 1); e.a = Math.max(0.3, 1 - 0.45 * ao); }
+      return e;
+    });
+  }
+  function drawCarousel(it, lt, cz) {
+    // the window itself is rounded too, so peeking neighbours never show a sharp window edge
+    const rad = carouselRad(it, cz.win);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); rrect(cz.win[0], cz.win[1], cz.win[2], cz.win[3], rad); ctx.clip();
+    if (!cz.zones.length) { zonePlaceholder(cz.win, 'ADD CARDS'); ctx.restore(); return; }
+    for (const z of cz.zones) drawZone(z.slot, z.rect, lt, { a: z.a, rot: z.rot, s: z.s, lt: z.lt, rad: carouselRad(it, z.rect) });
+    ctx.restore();
   }
   function zonePlaceholder(R, txt) {
     if (VID.collecting) return; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -299,28 +425,51 @@ STUDIO_REG['free'] = (() => {
     }
     ctx.restore();
   }
-  function drawZone(slot, R, lt) {
+  // a zone's own time and transform (carousel cards): fx.lt overrides the zone's clock, fx.a/rot/s fade, tilt and
+  // shrink it. Footage carries those through its own path (footageSrc honours o.alpha/rot/s around the rect centre);
+  // solid and graphic cards reset the transform when they paint, so they render to an offscreen and are placed
+  // transformed. The collect pass skips transforms — it only registers sources.
+  function drawZone(slot, R, lt, fx) {
+    if (R[2] < 2 || R[3] < 2) return;
+    const lt2 = fx && fx.lt !== undefined ? fx.lt : lt;
+    if (VID.collecting) { drawZoneCore(slot, R, lt2); return; }
+    const a = fx && fx.a !== undefined ? clamp(fx.a, 0, 1) : 1;
+    const rot = fx && fx.rot ? fx.rot : 0, s = fx && fx.s ? fx.s : 1;
+    if (a >= 1 && !rot && s === 1) { drawZoneCore(slot, R, lt2, fx); return; }
+    if (slot && slot.kind === 'clip') { drawZoneCore(slot, R, lt2, fx); return; }
+    const sc = K4.into('zoneFx', () => drawZoneCore(slot, R, lt2, fx));
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha *= a;
+    const cx = R[0] + R[2] / 2, cy = R[1] + R[3] / 2;
+    ctx.translate(cx, cy); if (rot) ctx.rotate(rot); if (s !== 1) ctx.scale(s, s); ctx.translate(-cx, -cy);
+    ctx.drawImage(sc, 0, 0); ctx.restore();
+  }
+  function drawZoneCore(slot, R, lt, fx) {
     if (R[2] < 2 || R[3] < 2) return;
     // the collect pass must see every clip a zone can show, not just the frame playing right now
     if (VID.collecting && slot && Array.isArray(slot.alts)) for (const a of slot.alts) if (a && a.kind === 'clip' && a.c && VID.meta(a.c)) footageSrc(a.c, 0, { rect: [0, 0, W, H], fit: 'cover' });
     const shape = slot && slot.shape && slot.shape !== 'rect' ? slot.shape : null;
     const live = cycleSlot(slot, lt);
-    if (shape && !VID.collecting) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); zoneShapePath(R, shape); ctx.clip(); try { drawZoneInner(live, R, lt); } finally { ctx.restore(); } }
-    else drawZoneInner(live, R, lt);
+    // a carousel card's corner radius (fx.rad): unset/'round' shapes take it; circle/arch keep their own paths
+    const rad = fx && fx.rad !== undefined && shape !== 'circle' && shape !== 'arch' ? Math.max(0, fx.rad) : null;
+    if ((shape || rad !== null) && !VID.collecting) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); if (rad !== null) rrect(R[0], R[1], R[2], R[3], rad); else zoneShapePath(R, shape); ctx.clip(); try { drawZoneInner(live, R, lt, fx); } finally { ctx.restore(); } }
+    else drawZoneInner(live, R, lt, fx);
     const ov = slot && slot.overlay && slot.overlay.on && slot.overlay.text;
     if (ov && live && live.kind && live.kind !== 'none' && (live.kind !== 'clip' || live.c)) drawZoneOverlay(R, slot.overlay);
   }
-  function drawZoneInner(slot, R, lt) {
+  function drawZoneInner(slot, R, lt, fx) {
     if (R[2] < 2 || R[3] < 2) return;
     if (!slot || !slot.kind || slot.kind === 'none') { zonePlaceholder(R, 'ADD CONTENT'); return; }
     if (slot.kind === 'card') { if (!VID.collecting) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); cardFill(slot, R); ctx.restore(); } return; }
     if (slot.kind === 'graphic') { drawGraphicCard(slot, R); return; }
+    if (slot.kind === 'slide') { drawSlideZone(slot, R); return; }
     if (!slot.c) { zonePlaceholder(R, 'ADD FOOTAGE'); return; }
     const m = VID.meta(slot.c);
     if (!m) { if (!VID.collecting) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1E1B18'; ctx.fillRect(R[0], R[1], R[2], R[3]); caps('FOOTAGE REMOVED', R[0] + R[2] / 2, R[1] + R[3] / 2, 34, 1, 0, { col: 'rgba(255,255,255,0.6)', fam: 'Mono' }); ctx.restore(); } return; }
     const lib = window.NX && NX.CLIPS && (NX.CLIPS.get(slot.c) || {}).src === 'lib';
     const ts = clamp((+slot.in || 0) + Math.max(0, lt), 0, (m.n - 1.5) / 30);
-    drawInto(slot.c, ts, R, slot.fit || (lib ? 'blur' : 'fill'), slot.fx, slot.fy, slot.z, slot.bg);
+    // a tilted or shrunk card is drawn as a plain fill: the blurred copy behind a 'blur' fit cannot tilt with it
+    const fit = (fx && (fx.rot || (fx.s && fx.s !== 1))) ? 'fill' : (slot.fit || (lib ? 'blur' : 'fill'));
+    drawInto(slot.c, ts, R, fit, slot.fx, slot.fy, slot.z, slot.bg, fx ? { alpha: fx.a, rot: fx.rot, s: fx.s } : null);
   }
   // a graphic/text card inside a zone: background, badge pill, headline with a
   // highlighted part, a vector picture, and a label box at the bottom — the
@@ -426,8 +575,111 @@ STUDIO_REG['free'] = (() => {
     }
     ctx.restore();
   }
+  // a deck slide inside a zone: background (a photo with a fit, or a solid brand colour),
+  // a scrim behind the text when there's a photo, then kicker / headline / body stacked
+  // and centred. The headline highlight `hi` reuses the graphic card's substring logic.
+  // fit: 'blur' (whole photo + blurred fill behind, the DPG-safe default) | 'fill' (cover,
+  // crops) | 'fit' (whole photo letterboxed). No alts/cycle on slides in v1.
+  function drawSlideZone(slot, R) {
+    const bgKey = slot.bg || 'ink', bg = col(bgKey);
+    const hasImg = !!slot.image, m = hasImg ? VID.meta(slot.image) : null;
+    // the collect pass must register exactly the keys the render pass will ask for —
+    // drawInto computes its quality from the zone rect, so run the same call here
+    if (VID.collecting) { if (hasImg && m) { const ts0 = clamp(+slot.in || 0, 0, (m.n - 1.5) / 30); drawInto(slot.image, ts0, R, slot.fit || 'blur', slot.fx, slot.fy, slot.z, bgKey, null); } return; }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (hasImg && !m) {
+      ctx.fillStyle = '#1E1B18'; ctx.fillRect(R[0], R[1], R[2], R[3]);
+      caps('FOOTAGE REMOVED', R[0] + R[2] / 2, R[1] + R[3] / 2, 34, 1, 0, { col: 'rgba(255,255,255,0.6)', fam: 'Mono' });
+      ctx.restore(); return;
+    }
+    if (hasImg) {
+      const ts = clamp(+slot.in || 0, 0, (m.n - 1.5) / 30);
+      drawInto(slot.image, ts, R, slot.fit || 'blur', slot.fx, slot.fy, slot.z, bgKey, null);
+      if (slot.scrim !== false) {   // darken the photo behind the text (default on with an image)
+        const g = ctx.createLinearGradient(0, R[1], 0, R[1] + R[3]);
+        g.addColorStop(0, 'rgba(0,0,0,0.45)'); g.addColorStop(0.45, 'rgba(0,0,0,0.30)'); g.addColorStop(1, 'rgba(0,0,0,0.62)');
+        ctx.fillStyle = g; ctx.fillRect(R[0], R[1], R[2], R[3]);
+      }
+    } else { ctx.fillStyle = bg; ctx.fillRect(R[0], R[1], R[2], R[3]); }
+    const fg = hasImg ? WHT : (lum(bg) > 0.36 ? BLK : WHT);
+    const acc = (!hasImg && bgKey === 'accent') ? WHT : OR;   // the accent is invisible on an accent background
+    const pad = Math.max(24, R[2] * 0.07), maxW = R[2] - pad * 2, cx = R[0] + R[2] / 2;
+    const head = String(slot.headline || '').trim(), hi = String(slot.hi || '');
+    const body = String(slot.body || '').trim(), kick = String(slot.kicker || '').trim();
+    // headline: wrap at a starting size, shrink to at most 3 lines, then fit the longest line
+    let hSize = clamp(R[2] * 0.088, 28, 104);
+    let hLines = head ? K3.wrap(head.toUpperCase(), F(900, hSize, 'Mont'), maxW) : [];
+    while (hLines.length > 3 && hSize > 22) { hSize = Math.round(hSize * 0.88); hLines = K3.wrap(head.toUpperCase(), F(900, hSize, 'Mont'), maxW); }
+    if (hLines.length) hSize = Math.min(hSize, ...hLines.map(l => fitSize(l, 900, maxW, hSize, 'Mont', -1.5)));
+    const hLh = hSize * 1.12;
+    // body: wrap, at most 5 lines
+    let bSize = clamp(R[2] * 0.042, 20, 46);
+    let bLines = body ? K3.wrap(body, F(500, bSize, 'Mont'), maxW) : [];
+    while (bLines.length > 5 && bSize > 16) { bSize = Math.round(bSize * 0.9); bLines = K3.wrap(body, F(500, bSize, 'Mont'), maxW); }
+    const bLh = bSize * 1.35;
+    const kSize = clamp(R[2] * 0.036, 18, 38), gapK = kick ? kSize * 0.9 + pad * 0.55 : 0, gapB = body && hLines.length ? pad * 0.55 : 0;
+    const total = (kick ? kSize + gapK : 0) + (hLines.length ? hSize * 0.9 + (hLines.length - 1) * hLh + gapB : 0) + (bLines.length ? bSize * 0.95 + (bLines.length - 1) * bLh : 0);
+    let y = R[1] + (R[3] - total) / 2;
+    if (kick) { caps(kick.toUpperCase(), cx, y + kSize, kSize, 1, 0, { col: acc, ls: 4, fam: 'Mono', w: 700, maxW }); y += kSize + gapK; }
+    if (hLines.length) {
+      const f = F(900, hSize, 'Mont');
+      ctx.textBaseline = 'alphabetic';
+      hLines.forEach((ln, li) => {
+        const ly = y + hSize * 0.9 + li * hLh, hiAt = hi ? ln.indexOf(hi.toUpperCase()) : -1;
+        setF(f, -1.5);
+        if (hiAt < 0) { ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(ln, cx, ly); return; }
+        const pre = ln.slice(0, hiAt), htxt = hi.toUpperCase(), post = ln.slice(hiAt + htxt.length);
+        const wPre = textW(pre, f, -1.5), wHi = textW(htxt, f, -1.5), wPost = textW(post, f, -1.5);
+        let x = cx - (wPre + wHi + wPost) / 2; ctx.textAlign = 'left';
+        ctx.fillStyle = fg; ctx.fillText(pre, x, ly); x += wPre;
+        ctx.fillStyle = acc; ctx.fillText(htxt, x, ly); x += wHi;
+        ctx.fillStyle = fg; ctx.fillText(post, x, ly);
+      });
+      y += hSize * 0.9 + (hLines.length - 1) * hLh + gapB;
+    }
+    if (bLines.length) {
+      setF(F(500, bSize, 'Mont'), 0); ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = 0.92;
+      bLines.forEach((ln, li) => ctx.fillText(ln, cx, y + bSize * 0.95 + li * bLh));
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  }
+  // Card-only still render (stills fix, ads/scheduling DESIGN.md §4): draw ONE
+  // slide zone full-frame at the target size on an offscreen canvas. The zone
+  // drawing scales to R, so R = [0, 0, w, h] reflows the text through the
+  // existing fitSize/textW helpers — no carousel window, no neighbours, no
+  // black bars. The video path is untouched: drawCarousel still shows the
+  // neighbours. Call after a drawFrame at the slide's time so VID has the
+  // photo loaded; the collect pass is not running here, so this draws for real.
+  // ROOT CAUSE of the blur-only stills (Fix-1): drawInto picks its quality
+  // from the rect area (<= 700k px -> 'h', above -> 'f'). The drawFrame
+  // warm-up collects at the carousel window (small card, 760x760 = 578k px),
+  // so it only ever loads the 'h' frame — while slideCard renders at
+  // 1080x1920 / 1080x1080 / 1080x1350 (all > 700k px) and asks for 'f',
+  // which was never loaded, so footageSrc finds no bitmap and draws nothing.
+  // blurIn asks for 'h' explicitly, so the blurred copy drew fine. Fix:
+  // warmSlideCard runs the same collect pass at the STILL rect before
+  // slideCard, so the 'f' frame the card needs is registered and decoded.
+  // Call it once per slide (the quality key is size-independent); the 'f'
+  // frame then serves all three channel sizes.
+  async function warmSlideCard(slot, w, h) {
+    const R = [0, 0, Math.max(2, Math.round(w) || 1080), Math.max(2, Math.round(h) || 1920)];
+    VID.beginCollect();
+    const keep = ctx; ctx = DRYCTX;
+    let keys;
+    try { drawSlideZone(slot, R); } finally { ctx = keep; keys = VID.endCollect(); }
+    await VID.ensure(keys, false);
+  }
+  function slideCard(slot, w, h) {
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(2, Math.round(w) || 1080); cv.height = Math.max(2, Math.round(h) || 1920);
+    const keep = ctx; ctx = cv.getContext('2d');
+    try { drawSlideZone(slot, [0, 0, cv.width, cv.height]); } finally { ctx = keep; }
+    return cv;
+  }
   function drawContainer(it, lt) {
     const cz = containerZones(it, lt);
+    if ((it.layout || 'vsplit') === 'carousel') { drawCarousel(it, lt, cz); return; }
     for (const z of cz.zones) drawZone(z.slot, z.rect, lt);
     if (cz.seam && it.line && it.line !== 'none' && !VID.collecting) {
       const c = col(it.lc === 'white' || it.lc === 'ink' || it.lc === 'paper' ? it.lc : 'accent');
@@ -808,6 +1060,6 @@ STUDIO_REG['free'] = (() => {
     if (TL.glow) K13.glow(TL.glow);
     finish(t, fin);
   }
-  window.FREE = { M, LAY, DUR, BLOCKS, bbox, at, missing, split: { SPL, SEG, RUNS, k: splitK, rects: splitRects }, containerZones };
+  window.FREE = { M, LAY, DUR, BLOCKS, bbox, at, missing, slideCard, warmSlideCard, split: { SPL, SEG, RUNS, k: splitK, rects: splitRects }, containerZones, carouselWin, carouselSpots, carouselAt };
   DIR = { dur: DUR, bg: TL.bg ? col(TL.bg) : BLK, finish: { vig: 0, grain: 0 }, edl: [], shakes, preload: () => K3.init(), render, cues: () => ({ dur: DUR, beds: [], events: [] }) };
 });

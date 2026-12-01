@@ -1,6 +1,15 @@
 // Operator API — export jobs.
 //   GET  /api/exports?projectId=&status=   list jobs (newest first)
-//   POST /api/exports { projectId }        queue a render -> 201 { job }
+//   POST /api/exports { projectId, kind?, sizes? }  queue a render -> 201 { job }
+//        kind 'video' (default): MP4 render, today's behaviour.
+//        kind 'stills': one PNG per slide of the project's deck
+//        (project must be a deck project) -> job
+//        { kind: 'stills', slides: <n>, sizes: [...], files: [] }.
+//        sizes is an optional subset of 'tiktok' | 'ig-square' |
+//        'ig-portrait'; when omitted it resolves from the deck's
+//        stillSize ('all' -> all three, one size -> [it], no stillSize
+//        field -> ['tiktok'], the legacy single-size job — see
+//        api/_lib/deck.js resolveStillSizes). sizes on a video job -> 400.
 //
 // What a "job" is, honestly: a record that an MP4 render was requested.
 // The render itself still needs a browser (canvas + WebCodecs) — there is
@@ -13,6 +22,7 @@
 // Auth: browser password cookie OR `Authorization: Bearer <NX_OPERATOR_KEY>`.
 import { getDb, isAuthenticated, unauthorized, sendJson, sendError, readJsonBody } from './_lib/r2.js';
 import { newJobId, putJob, listJobs } from './_lib/jobs.js';
+import { resolveStillSizes } from './_lib/deck.js';
 
 export default async function handler(req, res) {
   if (!isAuthenticated(req)) return unauthorized(res);
@@ -28,16 +38,33 @@ export default async function handler(req, res) {
       const body = await readJsonBody(req);
       const projectId = String(body.projectId || '');
       if (!/^p[a-z0-9]+$/.test(projectId)) return sendError(res, 400, 'projectId required');
+      const kind = body.kind === undefined ? 'video' : String(body.kind);
+      if (kind !== 'video' && kind !== 'stills') return sendError(res, 400, "kind must be 'video' or 'stills'");
+      if (kind === 'video' && body.sizes !== undefined) return sendError(res, 400, 'sizes is only for stills jobs');
       const { docs } = await getDb();
-      if (!docs['projects/' + projectId]) return sendError(res, 404, 'project not found');
+      const project = docs['projects/' + projectId];
+      if (!project) return sendError(res, 404, 'project not found');
       const job = {
         id: newJobId(),
         projectId,
+        kind,
         status: 'queued',
         createdAt: new Date().toISOString(),
         updatedAt: null,
         fileSize: 0,
       };
+      if (kind === 'stills') {
+        // Slide count comes from the project's deck — the server is the
+        // authority on how many stills a deck has. Sizes resolve from the
+        // explicit `sizes` body, else the deck's stillSize.
+        const slides = project.deck && Array.isArray(project.deck.slides) ? project.deck.slides.length : 0;
+        if (!slides) return sendError(res, 400, 'stills export requires a deck project');
+        const r = resolveStillSizes(project.deck, body.sizes);
+        if (!r.ok) return sendError(res, 400, r.error);
+        job.slides = slides;
+        job.sizes = r.sizes;
+        job.files = [];
+      }
       await putJob(job);
       return sendJson(res, 201, { job });
     }
