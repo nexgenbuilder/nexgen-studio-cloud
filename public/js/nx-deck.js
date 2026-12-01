@@ -25,10 +25,11 @@
   const LIM = { headline: 90, body: 280, kicker: 40, spotMin: 0.5, spotMax: 30, slidesMin: 1, slidesMax: 20 };
   // Stills sizes (stills fix, ads/scheduling DESIGN.md §4): the channel-native
   // sizes a deck's stills export in. The deck carries stillSize ('all' =
-  // all three); the editor stills button loops slide × size.
-  const STILL_SIZES = [['tiktok', 'TikTok · 9:16'], ['ig-square', 'Instagram · 1:1'], ['ig-portrait', 'Instagram · 4:5'], ['all', 'All three']];
-  const STILL_DIMS = { tiktok: [1080, 1920], 'ig-square': [1080, 1080], 'ig-portrait': [1080, 1350] };
-  const STILL_ALL = ['tiktok', 'ig-square', 'ig-portrait'];
+  // all four); the editor stills button loops slide × size. 'landscape'
+  // (16:9, 1920x1080) added Dec 1: static carousels ship in 9:16 AND 16:9.
+  const STILL_SIZES = [['tiktok', 'TikTok · 9:16'], ['ig-square', 'Instagram · 1:1'], ['ig-portrait', 'Instagram · 4:5'], ['landscape', 'Landscape · 16:9'], ['all', 'All sizes']];
+  const STILL_DIMS = { tiktok: [1080, 1920], 'ig-square': [1080, 1080], 'ig-portrait': [1080, 1350], landscape: [1920, 1080] };
+  const STILL_ALL = ['tiktok', 'ig-square', 'ig-portrait', 'landscape'];
   function stillSizesFor(deck) {
     const s = (deck && deck.stillSize) || 'all';
     return s === 'all' ? STILL_ALL.slice() : [s];
@@ -58,7 +59,7 @@
     d.move = MOVES.indexOf(d.move) >= 0 ? d.move : 'slide';
     d.size = SIZES.indexOf(d.size) >= 0 ? d.size : 'small';
     d.crad = clamp(Math.round(+d.crad || 0), 0, 120);
-    // stillSize: the deck carries its stills target size; 'all' (all three
+    // stillSize: the deck carries its stills target size; 'all' (all four
     // channel sizes) is the default for decks that predate the field.
     d.stillSize = STILL_SIZES.some(x => x[0] === d.stillSize) ? d.stillSize : 'all';
     if (!Array.isArray(d.slides) || !d.slides.length) d.slides = [newSlide(0)];
@@ -272,7 +273,7 @@
         if (!zone || zone.kind !== 'slide') throw new Error('no slide zone for slide ' + (i + 1));
         // Fix-1: drawFrame warms the photo at the carousel-window quality
         // ('h'), but slideCard renders full-frame and needs the 'f' frame —
-        // warm it at the still size first, once per slide (all three channel
+        // warm it at the still size first, once per slide (all channel
         // sizes share the same 'f' key). Without this the sharp photo layer
         // finds no bitmap and only the blurred copy draws.
         if (window.FREE.warmSlideCard) await window.FREE.warmSlideCard(zone, 1080, 1920);

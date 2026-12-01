@@ -18,10 +18,12 @@ export const DECK_SIZES = ['small', 'tall', 'wide'];
 export const DECK_BGS = ['ink', 'accent', 'paper', 'white'];
 // Stills sizes (stills fix, ads/scheduling DESIGN.md §4): the channel-native
 // sizes a deck's stills export in. 'all' is the deck-level choice meaning all
-// three; it is NOT a render size itself.
-export const STILL_SIZES = ['tiktok', 'ig-square', 'ig-portrait'];
+// four; it is NOT a render size itself. 'landscape' (16:9, 1920x1080) is the
+// static-carousel landscape size — added Dec 1 for the Joan Cocoo decks,
+// which ship as static images in 9:16 AND 16:9.
+export const STILL_SIZES = ['tiktok', 'ig-square', 'ig-portrait', 'landscape'];
 export const STILL_SIZE_OPTIONS = [...STILL_SIZES, 'all'];
-export const STILL_SIZE_DIMS = { tiktok: [1080, 1920], 'ig-square': [1080, 1080], 'ig-portrait': [1080, 1350] };
+export const STILL_SIZE_DIMS = { tiktok: [1080, 1920], 'ig-square': [1080, 1080], 'ig-portrait': [1080, 1350], landscape: [1920, 1080] };
 
 // R2 key for one slide still. TikTok keeps the LEGACY key
 // exports/<id>-s<i>.png (pre-size jobs used it, and the frozen
@@ -32,7 +34,7 @@ export function stillSizeKey(id, i, size) {
 }
 
 // Resolve the sizes a stills job renders. Explicit `sizes` (queue-stills
-// body) wins when given; otherwise the deck's stillSize ('all' -> all three,
+// body) wins when given; otherwise the deck's stillSize ('all' -> all four,
 // one size -> [it]). A deck that predates the stillSize field keeps the
 // legacy single-size (tiktok) job — that is what keeps pre-feature decks
 // and the frozen route tests on the old behaviour. Returns
@@ -43,7 +45,7 @@ export function resolveStillSizes(deck, sizes) {
     for (const s of sizes) {
       if (!STILL_SIZES.includes(s)) return { ok: false, error: `sizes must be a subset of ${STILL_SIZES.join(', ')}` };
     }
-    // Canonical order (tiktok, ig-square, ig-portrait), deduped.
+    // Canonical order (tiktok, ig-square, ig-portrait, landscape), deduped.
     return { ok: true, sizes: STILL_SIZES.filter((s) => sizes.includes(s)) };
   }
   const ss = deck && deck.stillSize;
@@ -75,7 +77,7 @@ function isStr(v) { return typeof v === 'string'; }
 //  - hi must be a substring of headline when set, else it is IGNORED
 //    (dropped, not an error).
 //  - spot 0.5–30 s, default 3. image must be a string clip row id when set.
-//  - stillSize (optional): 'tiktok' | 'ig-square' | 'ig-portrait' | 'all'.
+//  - stillSize (optional): 'tiktok' | 'ig-square' | 'ig-portrait' | 'landscape' | 'all'.
 //    It is carried through only when the input provides it — a deck that
 //    predates the field keeps no stillSize, and resolveStillSizes() then
 //    gives it the legacy single-size (tiktok) stills job; the editor

@@ -6,8 +6,8 @@
 //        (project must be a deck project) -> job
 //        { kind: 'stills', slides: <n>, sizes: [...], files: [] }.
 //        sizes is an optional subset of 'tiktok' | 'ig-square' |
-//        'ig-portrait'; when omitted it resolves from the deck's
-//        stillSize ('all' -> all three, one size -> [it], no stillSize
+//        'ig-portrait' | 'landscape'; when omitted it resolves from the deck's
+//        stillSize ('all' -> all four, one size -> [it], no stillSize
 //        field -> ['tiktok'], the legacy single-size job — see
 //        api/_lib/deck.js resolveStillSizes). sizes on a video job -> 400.
 //

@@ -109,12 +109,14 @@ await t('stillSizeKey: tiktok keeps the legacy key, others are suffixed', async 
   assertEq(stillSizeKey('xabc', 0, 'tiktok'), 'exports/xabc-s0.png');
   assertEq(stillSizeKey('xabc', 1, 'ig-square'), 'exports/xabc-s1-ig-square.png');
   assertEq(stillSizeKey('xabc', 2, 'ig-portrait'), 'exports/xabc-s2-ig-portrait.png');
+  assertEq(stillSizeKey('xabc', 0, 'landscape'), 'exports/xabc-s0-landscape.png');
 });
-await t('STILL_SIZE_DIMS: the three channel-native sizes', async () => {
+await t('STILL_SIZE_DIMS: the four channel-native sizes', async () => {
   assertEq(JSON.stringify(STILL_SIZE_DIMS.tiktok), '[1080,1920]');
   assertEq(JSON.stringify(STILL_SIZE_DIMS['ig-square']), '[1080,1080]');
   assertEq(JSON.stringify(STILL_SIZE_DIMS['ig-portrait']), '[1080,1350]');
-  assertEq(STILL_SIZES.length, 3);
+  assertEq(JSON.stringify(STILL_SIZE_DIMS.landscape), '[1920,1080]');
+  assertEq(STILL_SIZES.length, 4);
 });
 await t('resolveStillSizes: explicit sizes canonical order + dedupe; bad rejected', async () => {
   assertEq(JSON.stringify(resolveStillSizes(null, ['ig-portrait', 'tiktok', 'tiktok']).sizes), '["tiktok","ig-portrait"]');
@@ -122,20 +124,21 @@ await t('resolveStillSizes: explicit sizes canonical order + dedupe; bad rejecte
   assertEq(resolveStillSizes(null, []).ok, false);
   assertEq(resolveStillSizes(null, 'tiktok').ok, false);
 });
-await t("resolveStillSizes: deck 'all' -> all three; single -> [it]; absent -> ['tiktok']", async () => {
-  assertEq(JSON.stringify(resolveStillSizes({ stillSize: 'all' }).sizes), '["tiktok","ig-square","ig-portrait"]');
+await t("resolveStillSizes: deck 'all' -> all four; single -> [it]; absent -> ['tiktok']", async () => {
+  assertEq(JSON.stringify(resolveStillSizes({ stillSize: 'all' }).sizes), '["tiktok","ig-square","ig-portrait","landscape"]');
   assertEq(JSON.stringify(resolveStillSizes({ stillSize: 'ig-portrait' }).sizes), '["ig-portrait"]');
+  assertEq(JSON.stringify(resolveStillSizes({ stillSize: 'landscape' }).sizes), '["landscape"]');
   assertEq(JSON.stringify(resolveStillSizes({}).sizes), '["tiktok"]');
   assertEq(JSON.stringify(resolveStillSizes(null).sizes), '["tiktok"]');
 });
 
 console.log('queue-stills sizes');
 let jobAll, jobOne, jobLegacy;
-await t("queue-stills: deck stillSize 'all' -> job.sizes all three", async () => {
+await t("queue-stills: deck stillSize 'all' -> job.sizes all four", async () => {
   const pid = await makeDeck('all');
   const { res, job } = await queueStills(pid);
   assertEq(res.statusCode, 201, res.body);
-  assertEq(JSON.stringify(job.sizes), '["tiktok","ig-square","ig-portrait"]');
+  assertEq(JSON.stringify(job.sizes), '["tiktok","ig-square","ig-portrait","landscape"]');
   assertEq(job.slides, 2);
   jobAll = job.id;
 });
@@ -198,30 +201,34 @@ await t('upload-url: no size -> tiktok legacy key; size not in job -> 400; bad s
   await exportOne(oper({ method: 'POST', query: { id: jobAll }, body: { action: 'upload-url', slide: 0, size: 'bogus' } }), res);
   assertEq(res.statusCode, 400);
 });
-await t("complete: missing one size -> 409 naming slide + size; all present -> done, 6 downloadUrls", async () => {
-  // jobAll: 2 slides x 3 sizes. Place 5 of 6 (all but slide 1 ig-portrait).
+await t("complete: missing one size -> 409 naming slide + size; all present -> done, 8 downloadUrls", async () => {
+  // jobAll: 2 slides x 4 sizes. Place 7 of 8 (all but slide 1 landscape).
   store.set(`exports/${jobAll}-s0.png`, { body: Buffer.alloc(100, 0), contentType: 'image/png' });
   store.set(`exports/${jobAll}-s0-ig-square.png`, { body: Buffer.alloc(200, 0), contentType: 'image/png' });
   store.set(`exports/${jobAll}-s0-ig-portrait.png`, { body: Buffer.alloc(300, 0), contentType: 'image/png' });
+  store.set(`exports/${jobAll}-s0-landscape.png`, { body: Buffer.alloc(700, 0), contentType: 'image/png' });
   store.set(`exports/${jobAll}-s1.png`, { body: Buffer.alloc(400, 0), contentType: 'image/png' });
   store.set(`exports/${jobAll}-s1-ig-square.png`, { body: Buffer.alloc(500, 0), contentType: 'image/png' });
+  store.set(`exports/${jobAll}-s1-ig-portrait.png`, { body: Buffer.alloc(600, 0), contentType: 'image/png' });
   let res = mockRes();
   await exportOne(oper({ method: 'POST', query: { id: jobAll }, body: { action: 'complete' } }), res);
   assertEq(res.statusCode, 409);
-  assert(JSON.parse(res.body).error.includes('slide 1 (ig-portrait)'), 'missing size named: ' + res.body);
-  store.set(`exports/${jobAll}-s1-ig-portrait.png`, { body: Buffer.alloc(600, 0), contentType: 'image/png' });
+  assert(JSON.parse(res.body).error.includes('slide 1 (landscape)'), 'missing size named: ' + res.body);
+  store.set(`exports/${jobAll}-s1-landscape.png`, { body: Buffer.alloc(800, 0), contentType: 'image/png' });
   res = mockRes();
   await exportOne(oper({ method: 'POST', query: { id: jobAll }, body: { action: 'complete' } }), res);
   assertEq(res.statusCode, 200, res.body);
   const j = JSON.parse(res.body).job;
   assertEq(j.status, 'done');
-  assertEq(j.fileSize, 2100);
-  assertEq(j.downloadUrls.length, 6);
+  assertEq(j.fileSize, 3600);
+  assertEq(j.downloadUrls.length, 8);
   assertEq(j.downloadUrls[0], `/api/exports/${jobAll}/file?slide=0`);
   assert(j.downloadUrls.includes(`/api/exports/${jobAll}/file?slide=0&size=ig-square`), 'ig-square url: ' + JSON.stringify(j.downloadUrls));
   assert(j.downloadUrls.includes(`/api/exports/${jobAll}/file?slide=1&size=ig-portrait`), 'ig-portrait url');
+  assert(j.downloadUrls.includes(`/api/exports/${jobAll}/file?slide=0&size=landscape`), 'landscape url');
+  assert(j.downloadUrls.includes(`/api/exports/${jobAll}/file?slide=1&size=landscape`), 'landscape url s1');
   const get = mockRes(); await exportOne(oper({ query: { id: jobAll } }), get);
-  assertEq(JSON.parse(get.body).job.downloadUrls.length, 6);
+  assertEq(JSON.parse(get.body).job.downloadUrls.length, 8);
 });
 await t('file: ?slide&size -> 302 to the sized key; no size -> legacy tiktok key', async () => {
   let res = mockRes(); await exportFile(oper({ query: { id: jobAll, slide: '1', size: 'ig-portrait' } }), res);
@@ -234,7 +241,7 @@ await t('file: ?slide&size -> 302 to the sized key; no size -> legacy tiktok key
 await t('file: no slide -> downloadUrls one per slide x size; bad size / size not in job -> 400', async () => {
   let res = mockRes(); await exportFile(oper({ query: { id: jobAll } }), res);
   assertEq(res.statusCode, 200);
-  assertEq(JSON.parse(res.body).downloadUrls.length, 6);
+  assertEq(JSON.parse(res.body).downloadUrls.length, 8);
   res = mockRes(); await exportFile(oper({ query: { id: jobAll, slide: '0', size: 'bogus' } }), res);
   assertEq(res.statusCode, 400);
   // jobLegacy is tiktok-only: complete it, then ig-square is not in its sizes.
