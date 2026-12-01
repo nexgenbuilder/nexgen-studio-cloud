@@ -76,6 +76,7 @@ const exportsList = (await import('../api/exports.js')).default;
 const exportOne = (await import('../api/exports/[id].js')).default;
 const exportFile = (await import('../api/exports/[id]/file.js')).default;
 const { validateDeck, STILL_SIZES, STILL_SIZE_DIMS, stillSizeKey, resolveStillSizes } = await import('../api/_lib/deck.js');
+const { validateCarousel, resolveCarouselSizes } = await import('../api/_lib/carousel.js');
 
 async function makeDeck(stillSize) {
   const deck = { slides: [{ headline: 'One', spot: 2 }, { headline: 'Two', spot: 3 }] };
@@ -132,6 +133,34 @@ await t("resolveStillSizes: deck 'all' -> all four; single -> [it]; absent -> ['
   assertEq(JSON.stringify(resolveStillSizes(null).sizes), '["tiktok"]');
 });
 
+console.log('carousel exportSize resolution');
+await t('validateCarousel: exportSize kept when given, default tiktok, rejected when bad', async () => {
+  assertEq(validateCarousel({ exportSize: 'ig-portrait', cards: [{ headline: 'x' }] }).carousel.exportSize, 'ig-portrait');
+  assertEq(validateCarousel({ cards: [{ headline: 'x' }] }).carousel.exportSize, 'tiktok');
+  assertEq(validateCarousel({ exportSize: 'all', cards: [{ headline: 'x' }] }).ok, false);
+  assertEq(validateCarousel({ exportSize: 'ig-square', cards: [{ headline: 'x' }] }).ok, false);
+  assertEq(validateCarousel({ exportSize: 3, cards: [{ headline: 'x' }] }).ok, false);
+});
+await t("resolveCarouselSizes: exportSize -> [it]; absent -> ['tiktok']; explicit wins", async () => {
+  assertEq(JSON.stringify(resolveCarouselSizes({ exportSize: 'ig-portrait' }).sizes), '["ig-portrait"]');
+  assertEq(JSON.stringify(resolveCarouselSizes({ exportSize: 'tiktok' }).sizes), '["tiktok"]');
+  assertEq(JSON.stringify(resolveCarouselSizes({}).sizes), '["tiktok"]');
+  assertEq(JSON.stringify(resolveCarouselSizes(null).sizes), '["tiktok"]');
+  assertEq(JSON.stringify(resolveCarouselSizes({ exportSize: 'tiktok' }, ['landscape']).sizes), '["landscape"]');
+  assertEq(JSON.stringify(resolveCarouselSizes(null, ['ig-portrait', 'tiktok', 'tiktok']).sizes), '["tiktok","ig-portrait"]');
+  assertEq(resolveCarouselSizes(null, ['bogus']).ok, false);
+  assertEq(resolveCarouselSizes(null, []).ok, false);
+  assertEq(resolveCarouselSizes(null, 'tiktok').ok, false);
+});
+async function makeCarousel(exportSize) {
+  const carousel = { cards: [{ headline: 'One', image: 'cabc' }, { headline: 'Two' }, { headline: 'Three' }] };
+  if (exportSize !== undefined) carousel.exportSize = exportSize;
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { carousel, brand: 'joan-cocco', name: 'Carousel · Sizes' } }), res);
+  assertEq(res.statusCode, 201, 'carousel project created: ' + res.body);
+  return JSON.parse(res.body).project.id;
+}
+
 console.log('queue-stills sizes');
 let jobAll, jobOne, jobLegacy;
 await t("queue-stills: deck stillSize 'all' -> job.sizes all four", async () => {
@@ -171,6 +200,29 @@ await t('queue-stills: sizes on a video job -> 400', async () => {
   const res = mockRes();
   await exportsList(oper({ method: 'POST', body: { projectId: pid, kind: 'video', sizes: ['tiktok'] } }), res);
   assertEq(res.statusCode, 400);
+});
+await t("queue-stills: carousel exportSize 'tiktok' -> one-size job, slides = cards", async () => {
+  const pid = await makeCarousel('tiktok');
+  const { res, job } = await queueStills(pid);
+  assertEq(res.statusCode, 201, res.body);
+  assertEq(JSON.stringify(job.sizes), '["tiktok"]');
+  assertEq(job.slides, 3);
+});
+await t("queue-stills: carousel exportSize 'ig-portrait' -> [it]; no exportSize -> legacy ['tiktok']", async () => {
+  let r = await queueStills(await makeCarousel('ig-portrait'));
+  assertEq(r.res.statusCode, 201, r.res.body);
+  assertEq(JSON.stringify(r.job.sizes), '["ig-portrait"]');
+  assertEq(r.job.slides, 3);
+  r = await queueStills(await makeCarousel(undefined));
+  assertEq(r.res.statusCode, 201, r.res.body);
+  assertEq(JSON.stringify(r.job.sizes), '["tiktok"]');
+});
+await t('queue-stills: explicit sizes override the carousel exportSize', async () => {
+  const pid = await makeCarousel('tiktok');
+  const r = await queueStills(pid, { sizes: ['ig-portrait'] });
+  assertEq(r.res.statusCode, 201, r.res.body);
+  assertEq(JSON.stringify(r.job.sizes), '["ig-portrait"]');
+  assertEq(r.job.slides, 3);
 });
 
 console.log('stills upload-url / complete / file with sizes');

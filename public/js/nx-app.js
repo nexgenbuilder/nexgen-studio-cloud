@@ -976,13 +976,13 @@ async function flush() {
   // no timeline or listing, no holiday theme, still its auto-generated name —
   // there is nothing to save. Library actions such as deleting footage mark
   // the session dirty but must not create a project in the db.
-  if (!p.saved && !Object.keys(p.text || {}).length && !Object.keys(p.shot || {}).length && !Object.keys(p.style || {}).length && !p.tl && !p.listing && !p.hol && p.name === (TPL(p.tpl) ? TPL(p.tpl).name + ' · ' + today() : '')) {
+  if (!p.saved && !Object.keys(p.text || {}).length && !Object.keys(p.shot || {}).length && !Object.keys(p.style || {}).length && !p.tl && !p.listing && !p.hol && !p.carousel && p.name === (TPL(p.tpl) ? TPL(p.tpl).name + ' · ' + today() : '')) {
     dirty = false; setSave('Not saved yet', false, 'Change any line, shot or style and the clip saves to Projects.', false); return;
   }
   saving = true; dirty = false; setSave('Saving…');
   p.updatedAt = new Date().toISOString();
   const body = { id: p.id, brand: p.brand || 'dpg', name: p.name, tpl: p.tpl, text: p.text, shot: p.shot, style: p.style || {}, createdAt: p.createdAt, updatedAt: p.updatedAt, by: CAP.uid || null };
-  if (p.tl) body.tl = p.tl; if (p.hol) body.hol = p.hol; if (p.listing) body.listing = p.listing; if (p.deck) body.deck = p.deck;
+  if (p.tl) body.tl = p.tl; if (p.hol) body.hol = p.hol; if (p.listing) body.listing = p.listing; if (p.deck) body.deck = p.deck; if (p.carousel) body.carousel = p.carousel;
   try { await CAP.db.doc('projects/' + p.id).set(body); p.saved = true; if (S.proj === p) setSave('Saved', false, '', true); }
   catch (e) { dirty = true; const ro = e && (e.code === 'invalid_argument' || e.code === 'permission_denied' || e.code === 'not_granted');
     setSave(ro ? 'View only' : 'Couldn’t save', true, ro ? 'You can view this studio but not save to it.' : 'Saving failed (' + (e.code || 'error') + '). It will retry.'); if (ro) { saving = false; return; } }
@@ -1232,7 +1232,7 @@ async function exportBlob(prog) {
 async function saveProjectDoc(p) {
   if (!CAP.db) throw new Error('Saving works when the studio is opened on claude.ai.'); p.updatedAt = new Date().toISOString();
   const body = { id: p.id, brand: p.brand || 'dpg', name: p.name, tpl: p.tpl, text: p.text, shot: p.shot, style: p.style || {}, createdAt: p.createdAt, updatedAt: p.updatedAt, by: CAP.uid || null };
-  if (p.tl) body.tl = p.tl; if (p.hol) body.hol = p.hol; if (p.listing) body.listing = p.listing; if (p.deck) body.deck = p.deck;
+  if (p.tl) body.tl = p.tl; if (p.hol) body.hol = p.hol; if (p.listing) body.listing = p.listing; if (p.deck) body.deck = p.deck; if (p.carousel) body.carousel = p.carousel;
   await CAP.db.doc('projects/' + p.id).set(body); p.saved = true;
 }
 const XHOOK = { audio: null, check: null };
@@ -1571,7 +1571,7 @@ function restoreLast() {
 NX.app = { S, B, CAP, R, TPLS, TPL, toast, el, $, fmtT, sec, clone, uid8, build, buildWith, packCopy, requestRender, setT, pause, play, edited, refresh, markDirty, openProject, newProject,
   fieldVal, shotVal, syncInspector, buildInspector, lintFor: b => lintFor(b), lint: s => lint(s), indOf, openPicker, openManage, pickFiles, buildGallery, waitIdle, drawFrame,
   afterRender, onRebuild, onOpen, onTime, onClips, HOOK, phSlots, closePicker, buildFootage, posterOf, setSave, XHOOK, THUMB, scheduleThumbs, setTemplateAudio, updateTransport, buildProjects, markCurrent, posterFor,
-  styleChanged, syncLook, setView, goStep, openPreview, queueFootage, isPhoto, renderOne, stopThumbs, flush, usesListing, reqLeft, paintTools, POSTER: id => posterT(id), variantSibs, variantThumbs, switchFamily, exportBlob, cancelExport: () => { EX.abort = true; }, saveProjectDoc };
+  styleChanged, syncLook, setView, goStep, openPreview, queueFootage, isPhoto, renderOne, stopThumbs, flush, usesListing, reqLeft, paintTools, POSTER: id => posterT(id), variantSibs, variantThumbs, switchFamily, exportBlob, cancelExport: () => { EX.abort = true; }, saveProjectDoc, switchBrand };
 $('#aiBtn').onclick = () => NX.ai && NX.ai.open({});
 
 // ---------------------------------------------------------------- boot

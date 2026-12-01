@@ -87,6 +87,7 @@ const exportFile = (await import('../api/exports/[id]/file.js')).default;
 const importBatch = (await import('../api/import-batch.js')).default;
 const storage = (await import('../api/storage.js')).default;
 const { validateDeck, deckToTL } = await import('../api/_lib/deck.js');
+const { validateCarousel, cardToSlot, resolveCarouselSizes } = await import('../api/_lib/carousel.js');
 const { isAuthorized } = await import('../middleware.js');
 const middlewareDefault = (await import('../middleware.js')).default;
 
@@ -605,6 +606,158 @@ await t("stills 'fail' marks the job failed", async () => {
   assertEq(res.statusCode, 200);
   assertEq(JSON.parse(res.body).job.status, 'failed');
   assertEq(JSON.parse(res.body).job.error, 'renderer timed out');
+});
+
+console.log('carousel model + API');
+const carousel3 = {
+  exportSize: 'tiktok',
+  cards: [
+    { id: 's1', headline: 'El arte de la belleza', hi: 'belleza', body: 'Experiencia, pasión y elegancia.', kicker: 'JOAN COCOO · ESTILISTA', image: 'cabc', bg: 'paper' },
+    { id: 's2', headline: 'Nuestros servicios', body: 'Diseño de imagen · Maquillaje profesional.', kicker: 'JOAN COCOO', bg: 'paper' },
+    { id: 's3', headline: 'Agenda tu cita', body: '618 159 6480.', kicker: 'JOAN COCOO', bg: 'ink' },
+  ],
+};
+await t('validateCarousel: valid carousel normalizes defaults', async () => {
+  const v = validateCarousel({ cards: [{ headline: 'Hi' }] });
+  assertEq(v.ok, true);
+  assertEq(v.carousel.exportSize, 'tiktok');
+  assertEq(v.carousel.cards[0].id, 's1');
+  assertEq(v.carousel.cards[0].bg, 'ink');
+  assertEq(v.carousel.cards[0].hi, '');
+  assert(!('spot' in v.carousel.cards[0]), 'no spot on a card');
+});
+await t('validateCarousel: hi kept when a substring, dropped otherwise; empty image dropped; deck fields dropped', async () => {
+  const v = validateCarousel({ cards: [
+    { headline: 'Backyards, built right', hi: 'built right', image: '', spot: 3, move: 'ring', size: 'tall', crad: 24 },
+    { headline: 'Plain', hi: 'missing' },
+  ] });
+  assertEq(v.ok, true);
+  assertEq(v.carousel.cards[0].hi, 'built right');
+  assertEq(v.carousel.cards[1].hi, '');
+  assert(!('image' in v.carousel.cards[0]), 'empty image is no photo');
+  assert(!('spot' in v.carousel.cards[0]), 'spot dropped');
+  assert(!('move' in v.carousel.cards[0]), 'move dropped');
+  assert(!('size' in v.carousel.cards[0]), 'size dropped');
+  assert(!('crad' in v.carousel.cards[0]), 'crad dropped');
+});
+await t('validateCarousel: rejects bad carousels', async () => {
+  const bad = [
+    { cards: [] },
+    { cards: Array.from({ length: 21 }, () => ({ headline: 'x' })) },
+    { exportSize: 'all', cards: [{ headline: 'x' }] },
+    { exportSize: 'ig-square', cards: [{ headline: 'x' }] },
+    { exportSize: 'landscape', cards: [{ headline: 'x' }] },
+    { cards: [{ headline: 'x'.repeat(91) }] },
+    { cards: [{ headline: 'x', body: 'y'.repeat(281) }] },
+    { cards: [{ headline: 'x', kicker: 'k'.repeat(41) }] },
+    { cards: [{ headline: 'x', image: 123 }] },
+    { cards: [{ headline: 'x', bg: 'neon' }] },
+    { cards: [{ headline: 'x', fit: 'zoom' }] },
+    'not-an-object',
+  ];
+  for (const d of bad) {
+    const v = validateCarousel(d);
+    assertEq(v.ok, false, 'should reject ' + JSON.stringify(d).slice(0, 60));
+    assert(typeof v.error === 'string' && v.error.length > 0, 'error message present');
+  }
+});
+await t("cardToSlot: image cards fit 'blur'; 'fill' only off-DPG when explicit", async () => {
+  const withImg = validateCarousel({ cards: [{ headline: 'A', image: 'cabc' }, { headline: 'B', image: 'cdef', fit: 'fill' }] }).carousel;
+  const dpg = withImg.cards.map((c) => cardToSlot(c, 'dpg'));
+  assertEq(dpg[0].fit, 'blur');
+  assertEq(dpg[1].fit, 'blur'); // DPG: explicit fill is overridden
+  assertEq(dpg[0].kind, 'slide');
+  const web = withImg.cards.map((c) => cardToSlot(c, 'webflix'));
+  assertEq(web[1].fit, 'fill');
+  const noImg = cardToSlot(validateCarousel({ cards: [{ headline: 'A' }] }).carousel.cards[0], 'dpg');
+  assert(!('fit' in noImg), 'no fit on text-only card');
+});
+await t('resolveCarouselSizes: exportSize -> [it]; absent -> [tiktok]; explicit wins', async () => {
+  assertEq(JSON.stringify(resolveCarouselSizes({ exportSize: 'ig-portrait' }).sizes), '["ig-portrait"]');
+  assertEq(JSON.stringify(resolveCarouselSizes({}).sizes), '["tiktok"]');
+  assertEq(JSON.stringify(resolveCarouselSizes(null).sizes), '["tiktok"]');
+  assertEq(JSON.stringify(resolveCarouselSizes({ exportSize: 'tiktok' }, ['ig-square']).sizes), '["ig-square"]');
+  assertEq(resolveCarouselSizes(null, ['bogus']).ok, false);
+  assertEq(resolveCarouselSizes(null, []).ok, false);
+});
+let carouselProjectId;
+await t("POST /api/projects with carousel -> 201, kind carousel, tpl free, NO tl", async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { carousel: carousel3, brand: 'joan-cocco', name: 'Carousel · JC-001 · El arte de la belleza' } }), res);
+  assertEq(res.statusCode, 201);
+  const j = JSON.parse(res.body);
+  assertEq(j.project.kind, 'carousel');
+  assertEq(j.project.tpl, 'free');
+  assertEq(j.project.brand, 'joan-cocco');
+  assertEq(j.project.name, 'Carousel · JC-001 · El arte de la belleza');
+  assertEq(j.project.carousel.cards.length, 3);
+  assertEq(j.project.carousel.exportSize, 'tiktok');
+  assert(!('tl' in j.project), 'a carousel stores no timeline');
+  carouselProjectId = j.project.id;
+});
+await t('POST /api/projects with carousel + tl -> body tl is ignored', async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { carousel: carousel3, tl: { main: [{ id: 'fake', type: 'clip' }] } } }), res);
+  assertEq(res.statusCode, 201);
+  assert(!('tl' in JSON.parse(res.body).project), 'body tl ignored on a carousel');
+});
+await t('POST /api/projects with carousel + deck -> 400', async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { deck: deck3, carousel: carousel3 } }), res);
+  assertEq(res.statusCode, 400);
+});
+await t('POST /api/projects with bad carousel -> 400', async () => {
+  const res = mockRes();
+  await projects(oper({ method: 'POST', body: { carousel: { exportSize: 'all', cards: [{ headline: 'x' }] } } }), res);
+  assertEq(res.statusCode, 400);
+});
+await t('PATCH carousel replaces carousel wholesale, body tl ignored, no tl stored', async () => {
+  const car2 = { exportSize: 'ig-portrait', cards: [{ id: 's1', headline: 'One', bg: 'paper' }, { id: 's2', headline: 'Two', bg: 'ink' }] };
+  const res = mockRes();
+  await projectOne(oper({ method: 'PATCH', query: { id: carouselProjectId }, body: { carousel: car2, tl: { main: [{ id: 'fake' }] } } }), res);
+  assertEq(res.statusCode, 200);
+  const j = JSON.parse(res.body);
+  assertEq(j.project.kind, 'carousel');
+  assertEq(j.project.carousel.exportSize, 'ig-portrait');
+  assertEq(j.project.carousel.cards.length, 2);
+  assert(!('tl' in j.project), 'no tl after a carousel patch');
+});
+await t('PATCH with bad carousel -> 400, carousel unchanged', async () => {
+  const res = mockRes();
+  await projectOne(oper({ method: 'PATCH', query: { id: carouselProjectId }, body: { carousel: { cards: [] } } }), res);
+  assertEq(res.statusCode, 400);
+  const get = mockRes(); await projectOne(oper({ query: { id: carouselProjectId } }), get);
+  assertEq(JSON.parse(get.body).project.carousel.cards.length, 2);
+});
+await t('GET /api/projects?kind=carousel lists only carousel projects', async () => {
+  const res = mockRes(); await projects(oper({ query: { kind: 'carousel' } }), res);
+  assertEq(res.statusCode, 200);
+  const j = JSON.parse(res.body);
+  assert(j.projects.length >= 1, 'at least one carousel');
+  assert(j.projects.every((p) => p.kind === 'carousel'), 'all rows are carousels');
+  assert(j.projects.some((p) => p.id === carouselProjectId), 'carousel project in list');
+});
+await t("POST /api/exports kind 'stills' on a carousel -> job with card count + one size", async () => {
+  const res = mockRes();
+  await exportsList(oper({ method: 'POST', body: { projectId: carouselProjectId, kind: 'stills' } }), res);
+  assertEq(res.statusCode, 201);
+  const j = JSON.parse(res.body);
+  assertEq(j.job.kind, 'stills');
+  assertEq(j.job.status, 'queued');
+  assertEq(j.job.slides, 2); // carousel was patched to 2 cards
+  assertEq(JSON.stringify(j.job.sizes), '["ig-portrait"]'); // patched exportSize
+  assertEq(JSON.stringify(j.job.files), '[]');
+});
+await t("POST /api/exports kind 'stills' on a carousel with explicit sizes -> explicit wins", async () => {
+  const res = mockRes();
+  await exportsList(oper({ method: 'POST', body: { projectId: carouselProjectId, kind: 'stills', sizes: ['tiktok'] } }), res);
+  assertEq(res.statusCode, 201);
+  assertEq(JSON.stringify(JSON.parse(res.body).job.sizes), '["tiktok"]');
+});
+await t("POST /api/exports kind 'stills' on a plain project -> 400 (still)", async () => {
+  const res = mockRes();
+  await exportsList(oper({ method: 'POST', body: { projectId, kind: 'stills' } }), res);
+  assertEq(res.statusCode, 400);
 });
 
 console.log('middleware default export (operator + api 401)');
