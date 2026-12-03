@@ -1,5 +1,16 @@
-// GET /_db  -> { docs: {...} }   (empty when the db object does not exist yet)
+// GET /_db  -> { docs: {...}, tombstones: [...] }   (empty when the db object does not exist yet)
 // POST /_db { docs: {...} } -> {} (last write wins; see README.md)
+// POST /_db { deleted: [...] } -> { ok, deleted, restored } — records
+// server-side tombstones for the keys AND drops them from the stored db,
+// so a stale device can never push them back (the Dec 2 Joan resurrection:
+// the phone's union merge kept the deleted projects and its next full-db
+// persist re-uploaded them). `deleted` keys are validated against the known
+// doc prefixes; anything else is ignored, never stored.
+// POST /_db { restored: [...] } -> { ok, deleted, restored } — clears the
+// tombstone for a key (the doc itself must be re-added via `docs` in the
+// same call or a later put-db). A plain { docs } POST never creates
+// tombstones: a device that has not seen a key yet must not delete it by
+// omission.
 //
 // Collection CRUD (ads + scheduling, DESIGN.md §7) — extends the same
 // route, no new route files (12-function Hobby cap is exact):
@@ -17,12 +28,20 @@
 //        status 'ended').
 // Collection writes are getDb -> mutate one key -> putDb, exactly the
 // projects.js pattern (same race profile — one writer at a time).
-import { getDb, putDb, isAuthenticated, unauthorized, sendJson, sendError } from './_lib/r2.js';
+import { getDb, putDb, getTombstones, addTombstones, removeTombstones, isAuthenticated, unauthorized, sendJson, sendError } from './_lib/r2.js';
 import { validateCampaign, computeCampaignMetrics } from './_lib/ads.js';
 import { validateScheduleItem } from './_lib/schedule.js';
 
 const COLLECTIONS = ['campaigns', 'schedule'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// Doc keys a tombstone may name: the prefixes the db actually stores.
+const KEY_RE = /^(projects|clips|brands|campaigns|schedule)\/[A-Za-z0-9_-]+$/;
+function normKeyList(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const k of v) if (typeof k === 'string' && KEY_RE.test(k) && !out.includes(k)) out.push(k);
+  return out;
+}
 
 function newId(prefix) { return prefix + Math.random().toString(36).slice(2, 14); }
 function newestFirst(a, b) { return String(b.createdAt || '').localeCompare(String(a.createdAt || '')); }
@@ -68,7 +87,9 @@ export default async function handler(req, res) {
       const collection = String((req.query && req.query.collection) || '');
       if (!collection) {
         res.setHeader('content-type', 'application/json');
-        return res.end(JSON.stringify(await getDb()));
+        const { docs } = await getDb();
+        const tombs = await getTombstones();
+        return res.end(JSON.stringify({ docs, tombstones: Object.keys(tombs).sort() }));
       }
       if (!COLLECTIONS.includes(collection)) return sendError(res, 400, 'unknown collection');
       const { docs } = await getDb();
@@ -91,6 +112,24 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const body = typeof req.body === 'object' && req.body !== null ? req.body : JSON.parse(req.body || '{}');
       if (!body.collection) {
+        const deleted = normKeyList(body.deleted);
+        const restored = normKeyList(body.restored);
+        if (deleted.length || restored.length) {
+          // Explicit deletes only: record the tombstones first, then drop
+          // the docs. A plain docs-only POST below never does this.
+          if (restored.length) await removeTombstones(restored);
+          if (deleted.length) await addTombstones(deleted);
+          const { docs: cur } = await getDb();
+          for (const k of deleted) delete cur[k];
+          await putDb({ docs: cur });
+          let stripped = [];
+          if (body.docs && typeof body.docs === 'object') {
+            // A full replace in the same call: putDb strips tombstoned keys.
+            const saved = await putDb({ docs: body.docs });
+            stripped = Object.keys(body.docs).filter(k => !(k in saved.docs));
+          }
+          return sendJson(res, 200, { ok: true, deleted, restored, stripped });
+        }
         await putDb(body);
         res.setHeader('content-type', 'application/json');
         return res.end('{}');

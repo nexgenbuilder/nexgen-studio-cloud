@@ -12,6 +12,86 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createHash } from 'node:crypto';
 
 export const DB_KEY = 'db.json';
+// Tombstones: keys a delete explicitly removed, so a stale device can never
+// push them back. Stored as one small object: { tombstones: { key: deletedAt } }.
+// A tombstone is recorded ONLY by an explicit delete (POST /_db { deleted },
+// the operator delete-projects command) — never by a plain full-db POST,
+// because a device that has not seen a key yet must not be able to delete it
+// by omission. getDb/putDb strip tombstoned keys on every read and write,
+// so the deletion sticks even if a stale client uploads its old copy first.
+export const TOMB_KEY = 'tombstones.json';
+
+export async function getTombstones(s3) {
+  const client = s3 || getS3();
+  try {
+    const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: TOMB_KEY }));
+    const j = JSON.parse(await bodyText(res));
+    return j && typeof j.tombstones === 'object' && j.tombstones !== null ? j.tombstones : {};
+  } catch (e) {
+    if (e && (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404)) return {};
+    throw e;
+  }
+}
+
+async function putTombstones(tombs, s3) {
+  const client = s3 || getS3();
+  await client.send(new PutObjectCommand({
+    Bucket: bucket(), Key: TOMB_KEY,
+    Body: JSON.stringify({ tombstones: tombs }),
+    ContentType: 'application/json',
+  }));
+  return tombs;
+}
+
+export async function addTombstones(keys, s3) {
+  const client = s3 || getS3();
+  const tombs = await getTombstones(client);
+  const now = new Date().toISOString();
+  for (const k of keys) if (typeof k === 'string' && k) tombs[k] = now;
+  await putTombstones(tombs, client);
+  return tombs;
+}
+
+export async function removeTombstones(keys, s3) {
+  const client = s3 || getS3();
+  const tombs = await getTombstones(client);
+  for (const k of keys) delete tombs[k];
+  await putTombstones(tombs, client);
+  return tombs;
+}
+
+function stripTombstoned(docs, tombs) {
+  const out = {};
+  for (const [k, v] of Object.entries(docs || {})) if (!Object.prototype.hasOwnProperty.call(tombs, k)) out[k] = v;
+  return out;
+}
+
+export async function getDb(s3) {
+  const client = s3 || getS3();
+  try {
+    const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: DB_KEY }));
+    const parsed = JSON.parse(await bodyText(res));
+    const docs = parsed && typeof parsed.docs === 'object' && parsed.docs !== null ? parsed.docs : {};
+    // A doc deleted after a stale device last synced must never be served
+    // back to anyone, even if the stale upload landed first.
+    return { docs: stripTombstoned(docs, await getTombstones(client)) };
+  } catch (e) {
+    if (e && (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404)) return { docs: {} };
+    throw e;
+  }
+}
+
+export async function putDb(doc, s3) {
+  const client = s3 || getS3();
+  const docs = doc && typeof doc === 'object' && doc.docs && typeof doc.docs === 'object' ? doc.docs : {};
+  const stripped = stripTombstoned(docs, await getTombstones(client));
+  await client.send(new PutObjectCommand({
+    Bucket: bucket(), Key: DB_KEY,
+    Body: JSON.stringify({ docs: stripped }),
+    ContentType: 'application/json',
+  }));
+  return { docs: stripped };
+}
 export const ASSET_PREFIX = 'assets/';
 
 function cfg() {
@@ -48,28 +128,6 @@ async function bodyText(res) {
   const chunks = [];
   for await (const chunk of res.Body) chunks.push(chunk);
   return Buffer.concat(chunks).toString('utf8');
-}
-
-export async function getDb(s3) {
-  const client = s3 || getS3();
-  try {
-    const res = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: DB_KEY }));
-    return JSON.parse(await bodyText(res));
-  } catch (e) {
-    if (e && (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404)) return { docs: {} };
-    throw e;
-  }
-}
-
-export async function putDb(doc, s3) {
-  const client = s3 || getS3();
-  const docs = doc && typeof doc === 'object' && doc.docs && typeof doc.docs === 'object' ? doc.docs : {};
-  await client.send(new PutObjectCommand({
-    Bucket: bucket(), Key: DB_KEY,
-    Body: JSON.stringify({ docs }),
-    ContentType: 'application/json',
-  }));
-  return { docs };
 }
 
 export function sanitizeName(name) {

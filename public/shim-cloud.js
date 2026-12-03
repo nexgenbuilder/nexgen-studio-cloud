@@ -38,10 +38,18 @@
   // (e.g. the pre-fix photo rows without `still: true`) nor post it back and
   // revert the server fix. Keys that exist only locally are preserved, so
   // work created on this device before it ever synced is never destroyed.
-  // Known limitation: a key deleted on the server is NOT deleted locally by
-  // this merge, so a later persist() can resurrect it. Deletes must go through
-  // a full put-db while devices are synced, or a future tombstone scheme.
-  const mergeServer = (serverDocs) => { let changed = false; for (const [k, v] of Object.entries(serverDocs || {})) { const cur = docs.get(k); if (cur === undefined || JSON.stringify(cur) !== JSON.stringify(v)) { docs.set(k, v); changed = true; } } return changed; };
+  // Tombstones: keys the server says were explicitly deleted are dropped
+  // locally too — without this, a stale phone kept its copy of a deleted
+  // project through the merge and its next persist() re-uploaded it (the
+  // Dec 2 Joan resurrection: all 17 deleted projects came back within
+  // ~15 minutes). The server also strips tombstoned keys from every POST,
+  // so the deletion sticks even if a stale upload lands first.
+  const mergeServer = (serverDocs, tombstones) => {
+    let changed = false;
+    for (const k of tombstones || []) if (docs.has(k)) { docs.delete(k); changed = true; }
+    for (const [k, v] of Object.entries(serverDocs || {})) { const cur = docs.get(k); if (cur === undefined || JSON.stringify(cur) !== JSON.stringify(v)) { docs.set(k, v); changed = true; } }
+    return changed;
+  };
   // Pull the server db and merge it in. Returns true on a successful sync.
   // Never merges and never persists on a failed/unauthorised/empty reply.
   const syncFromServer = async () => {
@@ -53,7 +61,7 @@
       if (!r.ok) return false;
       const j = await r.json();
       if (!j || typeof j.docs !== 'object' || j.docs === null) return false;
-      const changed = mergeServer(j.docs);
+      const changed = mergeServer(j.docs, Array.isArray(j.tombstones) ? j.tombstones : []);
       serverSynced = true;
       persist(); // saves the merged view locally, and uploads it (now safe)
       if (changed) fire(); // re-render subscribers on the merged docs
@@ -70,7 +78,7 @@
   window.addEventListener('focus', () => { syncFromServer(); });
   const snapOf = (pre) => { const out = []; for (const [k, v] of docs) if (k.startsWith(pre + '/') && k.slice(pre.length + 1).indexOf('/') < 0) out.push({ id: k.slice(pre.length + 1), data: () => JSON.parse(JSON.stringify(v)) }); return { docs: out }; };
   const coll = pre => { const c = { doc: id => doc(pre + '/' + id), orderBy: () => c, limit: () => c, where: () => c, get: async () => snapOf(pre), onSnapshot: (ok) => { const f = () => ok(snapOf(pre)); subs.push(f); setTimeout(f, 30); return () => {}; } }; return c; };
-  const doc = p => ({ set: async v => { docs.set(p, JSON.parse(JSON.stringify(v))); fire(); }, update: async v => { docs.set(p, Object.assign({}, docs.get(p) || {}, JSON.parse(JSON.stringify(v)))); fire(); }, get: async () => ({ exists: docs.has(p), data: () => docs.get(p) }), delete: async () => { docs.delete(p); fire(); }, onSnapshot: ok => { const f = () => ok({ exists: docs.has(p), data: () => docs.get(p) }); subs.push(f); setTimeout(f, 30); return () => {}; }, collection: n => coll(p + '/' + n) });
+  const doc = p => ({ set: async v => { docs.set(p, JSON.parse(JSON.stringify(v))); fire(); }, update: async v => { docs.set(p, Object.assign({}, docs.get(p) || {}, JSON.parse(JSON.stringify(v)))); fire(); }, get: async () => ({ exists: docs.has(p), data: () => docs.get(p) }), delete: async () => { docs.delete(p); fire(); try { await fetch('/_db', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deleted: [p] }) }); } catch (e) {} }, onSnapshot: ok => { const f = () => ok({ exists: docs.has(p), data: () => docs.get(p) }); subs.push(f); setTimeout(f, 30); return () => {}; }, collection: n => coll(p + '/' + n) });
   const db = { doc, collection: coll };
   const assets = {
     // Direct-to-R2 upload: ask the server for a presigned PUT URL, PUT the

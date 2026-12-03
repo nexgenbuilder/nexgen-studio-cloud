@@ -85,7 +85,7 @@
 #carouselStrip { display: none; }
 body.carousel-mode #screen, body.carousel-mode .transport, body.carousel-mode #tlx, body.carousel-mode #exportBtn, body.carousel-mode #toEditBtn, body.carousel-mode #insp { display: none !important; }
 body.carousel-mode #carouselStrip { display: flex; gap: 12px; overflow-x: auto; padding: 16px; align-items: flex-start; }
-@media (max-width: 700px) { body.carousel-mode #carouselStrip { flex-direction: column; overflow-x: hidden; overflow-y: auto; align-items: center; } }
+@media (max-width: 700px) { body.carousel-mode #carouselStrip { flex-direction: row; overflow-x: auto; overflow-y: hidden; align-items: flex-start; padding: 10px 12px; gap: 8px; } .cs-card canvas { width: 96px !important; height: 170px !important; } body.carousel-mode .screen { height: 26vh; height: 26dvh; } }
 .cs-card { flex: 0 0 auto; cursor: pointer; border: 3px solid transparent; border-radius: 12px; padding: 4px; background: transparent; }
 .cs-card.sel { border-color: var(--accent); }
 .cs-card.missing { border-color: #e5484d; }
@@ -95,13 +95,26 @@ body.carousel-mode #carouselStrip { display: flex; gap: 12px; overflow-x: auto; 
 .cs-meta { font-size: 12px; color: var(--dim); margin: 0 0 10px; }
 .cs-status { font-size: 12.5px; color: var(--mute); margin: 8px 0 0; }
 .cs-status.ok { color: var(--ok); }
-.cs-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.cs-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; max-height: 320px; overflow-y: auto; }
 .cs-tile { border: 2px solid var(--line); border-radius: 10px; padding: 0; overflow: hidden; cursor: pointer; background: var(--surface); text-align: left; }
 .cs-tile.sel { border-color: var(--accent); }
 .cs-tile img { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; background: #000; }
 .cs-tile span { display: block; font-size: 11px; color: var(--dim); padding: 4px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-tile.none img { aspect-ratio: auto; height: 0; }
 .cs-tile.none { display: flex; align-items: center; justify-content: center; min-height: 64px; font-size: 13px; color: var(--dim); }
+.cs-tile { position: relative; }
+/* Quick carousel sheet (Canva-fast create): pick photos in order, add a
+   line each, export. One screen, no timeline, no template. */
+.qc2-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px 24px; }
+.qc2-sec { font: 700 10px/1 var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); margin: 16px 0 8px; }
+.qc2-sec:first-child { margin-top: 2px; }
+.qc2-seg { display: flex; gap: 6px; }
+.qc2-seg button[aria-pressed="true"] { background: var(--fg); color: var(--inv); border-color: var(--fg); }
+.cs-tile .ord { position: absolute; right: 6px; top: 6px; width: 24px; height: 24px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-size: 13px; font-weight: 800; z-index: 1; }
+.qc2-row { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; }
+.qc2-row img { width: 54px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 6px; background: #000; flex: 0 0 auto; }
+.qc2-row .qc2-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.qc2-row input { width: 100%; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; font: 500 14px/1.3 var(--f-ui); background: var(--surface); color: var(--fg); box-sizing: border-box; }
 `; document.head.appendChild(css);
 
   // ------------------------------------------------------------------ card strip preview
@@ -203,6 +216,13 @@ body.carousel-mode #carouselStrip { display: flex; gap: 12px; overflow-x: auto; 
     const g0 = api.grp(box, 'Post size');
     g0.appendChild(api.segRow('Export size', EXPORT_SIZES, car.exportSize, v => { carEdit(c => { c.exportSize = v; }, true); }));
     g0.appendChild(el('p', 'hint', 'TikTok 9:16 (1080×1920) first — the house way. Instagram 4:5 (1080×1350) when the post needs it. No square, no landscape unless the owner asks.'));
+    // Export images — FIRST, not buried under every card: on a phone the
+    // panel used to run ~22,000px tall (a full photo grid per card) and the
+    // export button sat at the very bottom, past where anyone scrolls.
+    const gx = api.grp(box, 'Export');
+    gx.appendChild(el('p', 'note', 'One PNG per card, in the post size only — the card alone, full-frame. Saved one at a time: the save prompt is rate-limited, so each save waits for the last.'));
+    const st = el('p', 'cs-status', ''); st.id = 'carStillStatus'; gx.appendChild(st);
+    api.acts(gx, [['Export images (PNGs)', () => exportImages(st)]]);
     // Cards
     h.sec('Cards');
     const { photos, fallback } = gridPhotos();
@@ -254,11 +274,6 @@ body.carousel-mode #carouselStrip { display: flex; gap: 12px; overflow-x: auto; 
     add.onclick = () => { if (car.cards.length >= LIM.cardsMax) { A.toast('20 cards is the most a carousel holds.'); return; } carEdit(c => { c.cards.push(newCard()); }, true); sel = car.cards.length - 1; };
     box.appendChild(add);
     if (car.cards.length >= LIM.cardsMax) box.appendChild(el('p', 'hint', '20 cards is the most a carousel holds.'));
-    // Export images
-    const gx = api.grp(box, 'Export');
-    gx.appendChild(el('p', 'note', 'One PNG per card, in the post size only — the card alone, full-frame. Saved one at a time: the save prompt is rate-limited, so each save waits for the last.'));
-    const st = el('p', 'cs-status', ''); st.id = 'carStillStatus'; gx.appendChild(st);
-    api.acts(gx, [['Export images (PNGs)', () => exportImages(st)]]);
   }
   XT.panels.carousel = panel;
 
@@ -306,6 +321,121 @@ body.carousel-mode #carouselStrip { display: flex; gap: 12px; overflow-x: auto; 
     } finally { exportRunning = false; }
   }
 
+  // ------------------------------------------------------------------ Quick carousel (Canva-fast create)
+  // One screen: pick photos in order, add a line each, create. No timeline,
+  // no template, no digging through panels. The created project opens in the
+  // full carousel editor for fine tuning, and Export images (PNGs) sits at
+  // the top of its panel.
+  let qc2Modal = null, qc2Sel = [], qc2Size = 'tiktok', qc2Text = {};
+  function buildQuickSheet() {
+    if (qc2Modal) return qc2Modal;
+    qc2Modal = el('div', 'modal'); qc2Modal.id = 'qc2Modal'; qc2Modal.hidden = true;
+    qc2Modal.setAttribute('role', 'dialog'); qc2Modal.setAttribute('aria-modal', 'true'); qc2Modal.setAttribute('aria-labelledby', 'qc2Title');
+    qc2Modal.innerHTML = '<div class="sheet"><header><div><h2 id="qc2Title">New carousel</h2><p>Pick photos, add a line each, export. Nothing to learn.</p></div><button class="btn ghost sm" id="qc2Close" type="button">Close</button></header>'
+      + '<div class="qc2-body">'
+      + '<div class="qc2-sec">Post size</div>'
+      + '<div class="qc2-seg" id="qc2Size"><button class="btn sm" type="button" data-size="tiktok" aria-pressed="true">TikTok · 9:16</button><button class="btn sm" type="button" data-size="ig-portrait" aria-pressed="false">Instagram · 4:5</button></div>'
+      + '<div class="qc2-sec">Photos — tap in the order they should appear</div>'
+      + '<div class="cs-grid" id="qc2Grid"></div><p class="rp-note" id="qc2Note" hidden></p>'
+      + '<div class="qc2-sec">Words — one headline per card</div><div id="qc2Rows"></div>'
+      + '</div>'
+      + '<footer><span class="grow" id="qc2Count"></span><button class="btn" id="qc2Blank" type="button">Blank carousel</button><button class="btn primary" id="qc2Create" type="button" disabled>Create carousel</button></footer></div>';
+    document.body.appendChild(qc2Modal);
+    const close = () => { qc2Modal.hidden = true; };
+    qc2Modal.querySelector('#qc2Close').onclick = close;
+    qc2Modal.addEventListener('click', e => { if (e.target === qc2Modal) close(); });
+    qc2Modal.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    qc2Modal.querySelectorAll('#qc2Size button').forEach(b => {
+      b.onclick = () => {
+        qc2Size = b.dataset.size;
+        qc2Modal.querySelectorAll('#qc2Size button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      };
+    });
+    qc2Modal.querySelector('#qc2Blank').onclick = () => { close(); newCarousel(); };
+    qc2Modal.querySelector('#qc2Create').onclick = () => createQuickCarousel();
+    return qc2Modal;
+  }
+  function paintQuick() {
+    const { photos, fallback } = gridPhotos();
+    const grid = qc2Modal.querySelector('#qc2Grid'); grid.textContent = '';
+    const note = qc2Modal.querySelector('#qc2Note');
+    note.hidden = photos.length > 0;
+    note.textContent = photos.length ? '' : 'This brand has no photos yet — add photos to the brand library first, then pick them here.';
+    if (fallback) note.hidden = false;
+    if (fallback) note.textContent = 'Showing this brand’s photos from the library — the brand switch didn’t take. If photos look wrong, reopen the project.';
+    for (const r of photos) {
+      const t = el('button', 'cs-tile'); t.type = 'button';
+      const ord = qc2Sel.indexOf(r.id);
+      if (ord >= 0) { t.classList.add('sel'); t.appendChild(el('span', 'ord', String(ord + 1))); }
+      const im = el('img'); im.alt = r.name || r.id; im.loading = 'lazy'; im.src = '/_blob/' + r.asset;
+      t.appendChild(im); t.appendChild(el('span', '', r.name || r.id));
+      t.onclick = () => {
+        const i = qc2Sel.indexOf(r.id);
+        if (i >= 0) { qc2Sel.splice(i, 1); delete qc2Text[r.id]; }
+        else {
+          if (qc2Sel.length >= LIM.cardsMax) { A.toast('20 cards is the most a carousel holds.'); return; }
+          qc2Sel.push(r.id);
+        }
+        paintQuick();
+      };
+      grid.appendChild(t);
+    }
+    const rows = qc2Modal.querySelector('#qc2Rows'); rows.textContent = '';
+    qc2Sel.forEach((id, i) => {
+      const r = photos.find(x => x.id === id) || (NX.CLIPS && NX.CLIPS.get(id));
+      const row = el('div', 'qc2-row');
+      const im = el('img'); im.alt = ''; im.loading = 'lazy'; if (r) im.src = '/_blob/' + r.asset; row.appendChild(im);
+      const f = el('div', 'qc2-fields');
+      const t = qc2Text[id] || (qc2Text[id] = { headline: '', body: '' });
+      const h = el('input'); h.type = 'text'; h.placeholder = 'Card ' + (i + 1) + ' headline'; h.maxLength = LIM.headline; h.value = t.headline;
+      h.oninput = () => { t.headline = h.value; };
+      const b = el('input'); b.type = 'text'; b.placeholder = 'Body (optional)'; b.maxLength = LIM.body; b.value = t.body;
+      b.oninput = () => { t.body = b.value; };
+      f.appendChild(h); f.appendChild(b); row.appendChild(f);
+      rows.appendChild(row);
+    });
+    if (!qc2Sel.length) rows.appendChild(el('p', 'rp-note', 'No photos picked yet — tap photos above to add cards.'));
+    const create = qc2Modal.querySelector('#qc2Create');
+    create.disabled = qc2Sel.length === 0;
+    qc2Modal.querySelector('#qc2Count').textContent = qc2Sel.length ? qc2Sel.length + ' card' + (qc2Sel.length === 1 ? '' : 's') + ' · ' + (qc2Size === 'ig-portrait' ? 'Instagram 4:5' : 'TikTok 9:16') : '';
+  }
+  function openQuickCarousel() {
+    buildQuickSheet();
+    qc2Sel = []; qc2Text = {}; qc2Size = 'tiktok';
+    qc2Modal.querySelectorAll('#qc2Size button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.size === 'tiktok')));
+    paintQuick();
+    qc2Modal.hidden = false;
+    const c = qc2Modal.querySelector('#qc2Close'); if (c) c.focus();
+  }
+  function closeQuickCarousel() { if (qc2Modal) qc2Modal.hidden = true; }
+  function newCarouselProject(car) {
+    return { id: 'p' + A.uid8(), brand: S.brand.id, name: 'Carousel · ' + new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), tpl: 'free', kind: 'carousel', text: {}, shot: {}, style: {}, createdAt: new Date().toISOString(), updatedAt: null, saved: false, carousel: car };
+  }
+  function createQuickCarousel() {
+    if (!qc2Sel.length) return;
+    const car = defaultCarousel();
+    car.exportSize = qc2Size;
+    car.cards = qc2Sel.map(id => {
+      const c = newCard();
+      const t = qc2Text[id] || {};
+      c.image = id;
+      c.headline = (t.headline || '').trim() || 'YOUR HEADLINE';
+      c.body = (t.body || '').trim();
+      c.kicker = (A.B() && (A.B().short || A.B().name)) || '';
+      c.bg = 'paper';
+      return c;
+    });
+    normCarousel(car);
+    closeQuickCarousel();
+    A.openProject(newCarouselProject(car));
+    A.markDirty();
+    A.toast('Carousel created — ' + car.cards.length + ' cards. Export images (PNGs) is at the top of the Carousel panel.');
+  }
+  function newCarousel() {
+    A.openProject(newCarouselProject(defaultCarousel()));
+    A.markDirty();
+  }
+
   // ------------------------------------------------------------------ open hook
   A.onOpen.push(p => {
     const i = XT.tabs.findIndex(t => t[0] === 'carousel');
@@ -332,5 +462,9 @@ body.carousel-mode #carouselStrip { display: flex; gap: 12px; overflow-x: auto; 
     }
   });
 
-  NX.carousel = { normCarousel, newCard, curCarousel, cardToSlot, ensureCarousel, renderStrip, exportImages, EXPORT_SIZES, EXPORT_DIMS, LIM, BGS };
+  NX.carousel = { normCarousel, newCard, curCarousel, cardToSlot, ensureCarousel, renderStrip, exportImages, EXPORT_SIZES, EXPORT_DIMS, LIM, BGS, openQuickCarousel, newCarousel };
+
+  // Entry points: top bar + Projects header (buttons live in index.html).
+  const cb = document.querySelector('#carouselBtn'); if (cb) cb.onclick = () => openQuickCarousel();
+  const pb = document.querySelector('#projCarousel'); if (pb) pb.onclick = () => openQuickCarousel();
 })();

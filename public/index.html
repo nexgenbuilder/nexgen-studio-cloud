@@ -90,7 +90,7 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 input[type="range"] { accent-color: var(--accent); }
 
 /* ---------- top bar ---------- */
-.bar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 max(20px, env(safe-area-inset-right, 0px)) 0 max(20px, env(safe-area-inset-left, 0px)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.bar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 14px; height: 60px; flex-shrink: 0; padding: 0 max(20px, env(safe-area-inset-right, 0px)) 0 max(20px, env(safe-area-inset-left, 0px)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
 .logo { display: flex; align-items: center; gap: 10px; flex: none; background: none; border: 0; padding: 0; }
 .logo i { width: 30px; height: 30px; border-radius: 9px; background: var(--grad); display: grid; place-items: center; box-shadow: 0 4px 12px rgba(90, 80, 255, .3); }
 .logo i svg { width: 16px; height: 16px; fill: #fff; stroke: none; }
@@ -125,7 +125,7 @@ input[type="range"] { accent-color: var(--accent); }
 .save::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); }
 .save.ok::before { background: var(--ok); } .save.bad { color: var(--bad); } .save.bad::before { background: var(--bad); } .save.busy::before { background: var(--warn); }
 body:not(.view-work) .wbar, body:not(.view-work) #exportBtn, body:not(.view-work) #homeBtn { display: none; }
-body.view-work .nav, body.view-work #brandBtn, body.view-work #createBtn, body.view-work .bar > .grow { display: none; }
+body.view-work .nav, body.view-work #brandBtn, body.view-work #createBtn, body.view-work #carouselBtn, body.view-work .bar > .grow { display: none; }
 
 /* ---------- views ---------- */
 .view { display: none; }
@@ -558,12 +558,14 @@ body.mode-edit .stage-top #toEditBtn { display: none; }
   .kit-form { overflow: visible; }
 }
 @media (max-width: 760px) {
-  .bar { gap: 8px; padding: 0 12px; }
+  .bar { gap: 8px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
+  .bar > * { flex-shrink: 0; }
   .logo b, .logo span { display: none; }
   .nav { margin-left: 0; }
   .nav button { padding: 7px 6px; font-size: 13px; }
   .brand-btn .bt { display: none; }
   #createBtn span { display: none; }
+  #carouselBtn span { display: none; }
   #navBrand, #themeBtn { display: none; }
   #libBtn span { display: none; } #libBtn { padding: 7px 8px; } body.view-work #libBtn { display: none; }
   .brand-btn { padding-right: 4px; } .brand-btn .caret { display: none; }
@@ -623,6 +625,7 @@ body.mode-edit .stage-top #toEditBtn { display: none; }
     </button>
     <button class="btn ghost icon" id="themeBtn" type="button" aria-label="Switch light or dark"><svg class="i" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg></button>
     <button class="btn primary" id="createBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Create</span></button>
+    <button class="btn primary" id="carouselBtn" type="button" title="New carousel — pick photos, add a line each, export"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="18" rx="1"/><rect x="17" y="3" width="5" height="18" rx="1"/></svg><span>Carousel</span></button>
     <button class="btn primary" id="exportBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>Export</button>
   </header>
   <div class="menu" id="brandMenu" role="menu" aria-label="Brands" hidden></div>
@@ -676,7 +679,7 @@ body.mode-edit .stage-top #toEditBtn { display: none; }
   <!-- ===================== PROJECTS ===================== -->
   <section class="view" id="vProjects" aria-label="Projects">
     <div class="page">
-      <div class="lib-head"><h1>Projects</h1><span class="grow"></span><button class="btn primary" id="projNew" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New clip</button></div>
+      <div class="lib-head"><h1>Projects</h1><span class="grow"></span><button class="btn primary" id="projCarousel" type="button"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="18" rx="1"/><rect x="17" y="3" width="5" height="18" rx="1"/></svg>New carousel</button><button class="btn primary" id="projNew" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New clip</button></div>
       <div class="pgrid" id="plist"></div>
     </div>
   </section>

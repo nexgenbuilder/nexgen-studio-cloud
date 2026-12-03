@@ -204,17 +204,17 @@
         const m = z.c && NX.META[z.c];
         if (m) g.appendChild(api.rangeRow('Starts in the clip at', 0, Math.max(0, m.n / 30 - 0.3), 0.05, +z.in || 0, v => api.upd(o.id, x => { x.zones[zi].in = api.r3(v); }, 'zin' + zi), v => v.toFixed(2) + ' s'));
         if (r && r.audio) g.appendChild(api.segRow('Clip sound', [['on', 'On'], ['off', 'Off']], z.sound === false ? 'off' : 'on', v => api.upd(o.id, x => { if (v === 'off') x.zones[zi].sound = false; else delete x.zones[zi].sound; })));
-        api.acts(g, [['Replace footage', () => { ED.replace = { cid: o.id, zone: zi }; ED.panel = 'media'; api.renderPanel(); A.toast('Pick the new footage on the left.'); }], ['Remove footage', () => api.upd(o.id, x => { delete x.zones[zi].c; delete x.zones[zi].in; })]]);
+        api.acts(g, [['Replace footage', () => { ED.replace = { cid: o.id, zone: zi }; api.openReplacePicker(); }], ['Remove footage', () => api.upd(o.id, x => { delete x.zones[zi].c; delete x.zones[zi].in; })]]);
         if (lay === 'grid' || lay === 'carousel') {
           const gc = api.grp(g, 'Image rotation');
           gc.appendChild(el('p', 'note', lay === 'carousel' ? 'This card cycles through its images over time — the one above, then each added image in turn.' : 'This cell cycles through its images over time — the one above, then each added image in turn.'));
           gc.appendChild(api.rangeRow('Each image for', 1, 10, 0.5, z.cycle || 3, v => api.upd(o.id, x => { x.zones[zi].cycle = v; }, 'cy' + zi), v => v.toFixed(1) + ' s'));
           (z.alts || []).forEach((a, ai) => { const r2 = a.c && NX.CLIPS.get(a.c); gc.appendChild(el('p', 'note', (ai + 2) + '. ' + (r2 ? r2.name : 'Removed footage'))); });
-          api.acts(gc, [['Add image to the rotation', () => { ED.replace = { cid: o.id, zone: zi, alt: true }; ED.panel = 'media'; api.renderPanel(); A.toast('Pick the next image for this cell.'); }]].concat((z.alts || []).length ? [['Remove last image', () => api.upd(o.id, x => { x.zones[zi].alts.pop(); if (!x.zones[zi].alts.length) delete x.zones[zi].alts; })]] : []));
+          api.acts(gc, [['Add image to the rotation', () => { ED.replace = { cid: o.id, zone: zi, alt: true }; api.openReplacePicker('Pick the next image', 'Tap a clip to add it to this cell.'); }]].concat((z.alts || []).length ? [['Remove last image', () => api.upd(o.id, x => { x.zones[zi].alts.pop(); if (!x.zones[zi].alts.length) delete x.zones[zi].alts; })]] : []));
         }
       } else {
         g.appendChild(el('p', 'note', 'Nothing here yet — this zone shows “ADD FOOTAGE” until you pick a clip.'));
-        api.acts(g, [['Pick footage', () => { ED.replace = { cid: o.id, zone: zi }; ED.panel = 'media'; api.renderPanel(); A.toast('Pick the footage on the left.'); }]]);
+        api.acts(g, [['Pick footage', () => { ED.replace = { cid: o.id, zone: zi }; api.openReplacePicker('Pick the footage', 'Tap a clip to put it here.'); }]]);
       }
     } else if (kind === 'card') {
       g.appendChild(api.segRow('Colour', [['accent', 'Brand'], ['ink', 'Ink'], ['paper', 'Paper'], ['white', 'White']], z.card || 'accent', v => api.upd(o.id, x => { x.zones[zi].card = v; })));

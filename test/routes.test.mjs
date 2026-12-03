@@ -96,9 +96,9 @@ await t('GET /_db unauthenticated -> 401', async () => {
   const res = mockRes(); await db(req(), res);
   assertEq(res.statusCode, 401);
 });
-await t('GET /_db empty store -> {docs:{}}', async () => {
+await t('GET /_db empty store -> {docs:{}, tombstones:[]}', async () => {
   const res = mockRes(); await db(authed(), res);
-  assertEq(res.statusCode, 200); assertEq(res.body, JSON.stringify({ docs: {} }));
+  assertEq(res.statusCode, 200); assertEq(res.body, JSON.stringify({ docs: {}, tombstones: [] }));
 });
 await t('POST /_db then GET returns the docs', async () => {
   const docs = { 'projects/p1': { id: 'p1', name: 'Job Walkthrough' }, 'clips/c1': { id: 'c1', asset: 'a123' } };
@@ -112,6 +112,59 @@ await t('POST /_db with garbage body stores empty docs (fail safe)', async () =>
   assertEq(res.statusCode, 200);
   const get = mockRes(); await db(authed(), get);
   assertEq(JSON.stringify(JSON.parse(get.body).docs), '{}');
+});
+
+console.log('tombstones (Dec 2 Joan resurrection)');
+await t('POST /_db {deleted} drops the docs and lists the tombstones', async () => {
+  let res = mockRes();
+  await db(authed({ method: 'POST', body: { docs: { 'projects/pa': { id: 'pa', name: 'A' }, 'projects/pb': { id: 'pb', name: 'B' }, 'clips/c1': { id: 'c1' } } } }), res);
+  assertEq(res.statusCode, 200);
+  res = mockRes();
+  await db(authed({ method: 'POST', body: { deleted: ['projects/pa', 'projects/pb'] } }), res);
+  assertEq(res.statusCode, 200);
+  const j = JSON.parse(res.body);
+  assertEq(j.deleted.length, 2);
+  res = mockRes(); await db(authed(), res);
+  const got = JSON.parse(res.body);
+  assert(!got.docs['projects/pa'] && !got.docs['projects/pb'], 'deleted projects gone from GET');
+  assert(got.docs['clips/c1'], 'untouched clip stays');
+  assert(got.tombstones.includes('projects/pa') && got.tombstones.includes('projects/pb'), 'tombstones listed');
+});
+await t('a stale full-db POST cannot resurrect a tombstoned project', async () => {
+  // The phone's next persist after the delete: its local copy still has pa.
+  const res = mockRes();
+  await db(authed({ method: 'POST', body: { docs: { 'projects/pa': { id: 'pa', name: 'A' }, 'projects/pb': { id: 'pb', name: 'B' }, 'clips/c1': { id: 'c1' } } } }), res);
+  assertEq(res.statusCode, 200);
+  const get = mockRes(); await db(authed(), get);
+  const got = JSON.parse(get.body);
+  assert(!got.docs['projects/pa'] && !got.docs['projects/pb'], 'stale upload stripped on write');
+  assert(got.docs['clips/c1'], 'live clip survives the stale upload');
+});
+await t('GET strips a tombstoned doc written straight to the store (race)', async () => {
+  // Stale upload landed BEFORE the tombstone was recorded.
+  store.set('db.json', { body: Buffer.from(JSON.stringify({ docs: { 'projects/pa': { id: 'pa', name: 'A' }, 'clips/c1': { id: 'c1' } } })), contentType: 'application/json' });
+  const res = mockRes(); await db(authed(), res);
+  const got = JSON.parse(res.body);
+  assert(!got.docs['projects/pa'], 'tombstoned doc never served');
+  assert(got.docs['clips/c1'], 'other docs still served');
+  // A later write through putDb drops it for good.
+  const w = mockRes();
+  await db(authed({ method: 'POST', body: { docs: { 'projects/pa': { id: 'pa', name: 'A' }, 'clips/c1': { id: 'c1' } } } }), w);
+  const stored = JSON.parse(store.get('db.json').body.toString('utf8'));
+  assert(!stored.docs['projects/pa'], 'putDb strips tombstoned keys');
+});
+await t('POST /_db {deleted} with a bad key ignores it; {restored} lets the doc live again', async () => {
+  let res = mockRes();
+  await db(authed({ method: 'POST', body: { deleted: ['bogus', 'projects/pa', 42] } }), res);
+  assertEq(res.statusCode, 200);
+  assertEq(JSON.parse(res.body).deleted.length, 1);
+  res = mockRes();
+  await db(authed({ method: 'POST', body: { restored: ['projects/pa'], docs: { 'projects/pa': { id: 'pa', name: 'A restored' }, 'clips/c1': { id: 'c1' } } } }), res);
+  assertEq(res.statusCode, 200);
+  const get = mockRes(); await db(authed(), get);
+  const got = JSON.parse(get.body);
+  assertEq(got.docs['projects/pa'].name, 'A restored');
+  assert(!got.tombstones.includes('projects/pa'), 'tombstone cleared');
 });
 
 console.log('up route');

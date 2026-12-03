@@ -42,6 +42,18 @@ body.mode-edit #einsp { display: block; }
 .ep-clip .fn small { display: block; font: 500 10px/1.3 var(--f-mono); color: var(--dim); }
 .ep-clip .pip { position: absolute; right: 5px; top: 5px; font: 700 9px/1 var(--f-mono); letter-spacing: .08em; background: rgba(0,0,0,.72); color: #fff; border: 1px solid rgba(255,255,255,.3); border-radius: 4px; padding: 4px 5px; }
 .ep-clip .pip:hover { background: var(--accent); color: var(--accent-ink); }
+/* replace-footage picker: a sheet that opens in front of the user wherever
+   they are — the old flow pointed at a media panel on the left that does
+   not exist on a phone, and the panel sat below the fold. */
+.rp-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px 24px; }
+.rp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.rp-tile { position: relative; background: var(--raise); border: 2px solid var(--line); border-radius: 10px; overflow: hidden; padding: 0; text-align: left; color: var(--fg); cursor: pointer; }
+.rp-tile:hover { border-color: var(--accent); }
+.rp-tile .fi { aspect-ratio: 9 / 16; background: #000; display: grid; place-items: center; overflow: hidden; }
+.rp-tile .fi img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rp-tile .fn { padding: 6px 8px 7px; font-weight: 700; font-size: 11.5px; line-height: 1.25; overflow-wrap: anywhere; }
+.rp-tile .fn small { display: block; font: 500 10px/1.3 var(--f-mono); color: var(--dim); }
+.rp-note { font-size: 13px; color: var(--mute); margin: 4px 0 0; }
 .ep-tpl { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 .ep-tpl button { background: none; border: 0; padding: 0; text-align: left; color: var(--fg); min-width: 0; }
 .ep-tpl img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 5px; border: 1px solid var(--line); display: block; background: var(--well); }
@@ -252,6 +264,53 @@ function addClip(r) {
   addMain({ type: 'clip', c: r.id, in: 0, d: r3(TL().split && !TL().main.length ? Math.min(60, r.dur) : Math.min(4, r.dur)), layout: 'fit', pos: 'center', tr: TL().main.length > 1 ? { type: 'dissolve', d: 0.45 } : null });
 }
 function layerTimes(d) { const t0 = Math.max(0, Math.min(S.t, S.dur - 0.5)); return { t0: r3(t0), d: r3(Math.max(0.6, Math.min(d, Math.max(1, S.dur - t0)))) }; }
+
+// ------------------------------------------------------------------------------------------------ replace-footage picker
+// The old flow switched the left panel to Media and toasted "Pick the new
+// footage on the left." On a phone there is no left panel — the media panel
+// sits below the fold — so nothing visibly happened where the user was
+// looking. This sheet opens in front of the user wherever they are: tap a
+// clip to swap it in, Cancel (or tap outside, or Esc) to leave it alone.
+// ED.replace must already be set (clip id, or {cid, zone} for a container
+// zone) — addClip consumes it, exactly as the media panel did.
+let rpModal = null;
+function buildReplaceModal() {
+  if (rpModal) return rpModal;
+  rpModal = el('div', 'modal'); rpModal.id = 'rpModal'; rpModal.hidden = true;
+  rpModal.setAttribute('role', 'dialog'); rpModal.setAttribute('aria-modal', 'true'); rpModal.setAttribute('aria-labelledby', 'rpTitle');
+  rpModal.innerHTML = '<div class="sheet"><header><div><h2 id="rpTitle">Pick the replacement</h2><p id="rpSub">Tap a clip to swap it in. Nothing else changes.</p></div><button class="btn ghost sm" id="rpClose" type="button">Cancel</button></header>'
+    + '<div class="rp-body"><div class="rp-grid" id="rpGrid"></div><p class="rp-note" id="rpNote" hidden></p></div>'
+    + '<footer><span class="grow"></span><button class="btn" id="rpCancel" type="button">Cancel</button></footer></div>';
+  document.body.appendChild(rpModal);
+  const cancel = () => { ED.replace = null; rpModal.hidden = true; };
+  rpModal.querySelector('#rpClose').onclick = cancel;
+  rpModal.querySelector('#rpCancel').onclick = cancel;
+  rpModal.addEventListener('click', e => { if (e.target === rpModal) cancel(); });
+  rpModal.addEventListener('keydown', e => { if (e.key === 'Escape') cancel(); });
+  return rpModal;
+}
+function openReplacePicker(title, sub) {
+  if (!ED.replace) return;
+  buildReplaceModal();
+  rpModal.querySelector('#rpTitle').textContent = title || 'Pick the replacement';
+  rpModal.querySelector('#rpSub').textContent = sub || 'Tap a clip to swap it in. Nothing else changes.';
+  const grid = rpModal.querySelector('#rpGrid'); grid.textContent = '';
+  const note = rpModal.querySelector('#rpNote');
+  const rows = NX.brandClips().sort((x, y) => (x.src === 'lib') - (y.src === 'lib'));
+  note.hidden = rows.length > 0;
+  if (!rows.length) note.textContent = 'No footage for this brand yet. Add MP4 or MOV clips; they are stored with the brand.';
+  for (const r of rows) {
+    const b = el('div', 'rp-tile'); b.tabIndex = 0; b.setAttribute('role', 'button'); b.title = 'Use ' + r.name;
+    const fi = el('div', 'fi'), im = el('img'); im.alt = ''; im.loading = 'lazy'; if (r.poster) im.src = r.poster; fi.appendChild(im); b.appendChild(fi);
+    const fn = el('div', 'fn', r.name); fn.appendChild(el('small', '', (r.kind === 'vert' ? '9:16' : '16:9') + ' · ' + r.dur.toFixed(0) + ' s')); b.appendChild(fn);
+    const pick = () => { rpModal.hidden = true; addClip(r); };
+    b.onclick = pick;
+    b.onkeydown = e => { if (e.key === 'Enter') pick(); };
+    grid.appendChild(b);
+  }
+  rpModal.hidden = false;
+  const c = rpModal.querySelector('#rpClose'); if (c) c.focus();
+}
 function addLayer(L) { L.id = uid(); ED.itab = 'edit'; ED.multi.clear(); change(t => t.layers.push(L), { label: 'Add layer' }); ED.sel = L.id; renderInspector(); }
 function addText(p) { const L = Object.assign({ kind: 'text', x: 540, color: 'white' }, clone(p), layerTimes(p.style === 'quote' ? 5 : 2.6)); delete L.name; delete L.pv;
   if (p.style === 'quote') { const r = (A.B().reviews || [])[0]; L.text = r ? r.text : 'Paste a real review here, word for word.'; L.by = r ? r.by : 'NAME  ·  WHERE IT WAS POSTED'; } addLayer(L); }
@@ -1016,7 +1075,7 @@ function renderInspector() {
       if (NX.motion) NX.motion.mainMotion(box, o);
       soundGrp(box, o, r);
       if (i > 0) trRow(box, o);
-      acts(box, [['Replace footage', () => { ED.replace = o.id; ED.panel = 'media'; renderPanel(); A.toast('Pick the new footage on the left.'); }], ['Split', split], ['Duplicate', duplicate], ['Delete', del, 'danger']]);
+      acts(box, [['Replace footage', () => { ED.replace = o.id; openReplacePicker(); }], ['Split', split], ['Duplicate', duplicate], ['Delete', del, 'danger']]);
     } else if (o.type === 'tpl') {
       const T = A.TPL(o.tpl), blk = f && f.BLOCKS[o.id]; head(box, (T ? T.name : o.tpl) + ' block', 'Plays the whole template with its own music and effects');
       if (blk) {
@@ -1163,7 +1222,7 @@ function legacyLayerInsp(box, o, opts) {
     g.appendChild(rangeRow('Width', 160, 1080, 10, o.w || 600, v => upd(o.id, x => { x.w = v; }, 'w'), v => v + ' px'));
     if (m) g.appendChild(rangeRow('Starts in the clip at', 0, Math.max(0, m.n / 30 - 0.5), 0.05, o.in || 0, v => upd(o.id, x => { x.in = r3(v); }, 'in'), v => v.toFixed(2) + ' s'));
     posRow(g, o); const g3 = grp(box, 'Timing'); timing(g3, o);
-    acts(box, [['Replace footage', () => { ED.replace = o.id; ED.panel = 'media'; renderPanel(); }], ['Duplicate', duplicate], ...layerOrderActs(), ['Delete', del, 'danger']]);
+    acts(box, [['Replace footage', () => { ED.replace = o.id; openReplacePicker(); }], ['Duplicate', duplicate], ...layerOrderActs(), ['Delete', del, 'danger']]);
   }
 }
 function trRow(box, o) {
@@ -1322,5 +1381,5 @@ A.XHOOK.check = () => {
   return '';
 };
 NX.editor = { open: openInEditor, blank: blankEdit, mixBuffer, ED, XT,
-  api: { soundGrp, clipBuf, loadBuf, wavOf, suggest: suggestRow, addSfx, BEDS, ENDS, TL, F, change, upd, select, findAny, kindOf, labelOf, renderPanel, renderInspector, renderTimeline, drawOv, addLayer, addMain, layerTimes, uid, r3, rangeRow, segRow, textRow, selRow, fontRow, grp, head, acts, timing, posRow, trRow, del, duplicate, split, moveLayer, layerOrderActs, moveEl, elOrderOf, scheduleMix, stickerGrid, previewSfx, TEXTS, STICKERS, TRANS, SFX, SFX_CATS, CARDS, COLORS, swatchOf, isFull } };
+  api: { soundGrp, clipBuf, loadBuf, wavOf, suggest: suggestRow, addSfx, BEDS, ENDS, TL, F, change, upd, select, findAny, kindOf, labelOf, renderPanel, renderInspector, renderTimeline, drawOv, addLayer, addMain, layerTimes, uid, r3, rangeRow, segRow, textRow, selRow, fontRow, grp, head, acts, timing, posRow, trRow, del, duplicate, split, moveLayer, layerOrderActs, moveEl, elOrderOf, scheduleMix, stickerGrid, previewSfx, TEXTS, STICKERS, TRANS, SFX, SFX_CATS, CARDS, COLORS, swatchOf, isFull, openReplacePicker } };
 })();

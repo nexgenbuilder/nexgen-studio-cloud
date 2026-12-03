@@ -59,19 +59,55 @@ window.NX = window.NX || {};
     }
     let mode = 'seek';
     const blobUrl = row => row.url || ('/_blob/' + row.asset);
+    // Download with a STALL timeout (not a total timeout: a 24 MB clip on a
+    // slow connection legitimately takes a while, but no bytes for 30 s means
+    // the connection is dead) and one retry. Before this fix a stalled or
+    // once-dropped download hung the player/export forever or killed the
+    // clip's frames with a bare network error — the most likely phone-side
+    // cause of "decoding errors" on files that decode fine.
+    async function fetchBlobStall(url, stallMs) {
+      const ctrl = new AbortController();
+      let timer = null;
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), stallMs); };
+      arm();
+      try {
+        const r = await fetch(url, { signal: ctrl.signal });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!r.body || typeof r.body.getReader !== 'function') return await r.blob();
+        const reader = r.body.getReader(), chunks = [];
+        for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); arm(); }
+        return new Blob(chunks);
+      } finally { clearTimeout(timer); }
+    }
+    let blobTimeoutMs = 30000;   // stall timeout for footage downloads (ms with no bytes); settable for tests
+    async function loadBlob(id, row) {
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try { return await fetchBlobStall(blobUrl(row), blobTimeoutMs); }
+        catch (e) { lastErr = e; }
+      }
+      throw new Error('Footage “' + row.name + '” could not be downloaded (' + (lastErr && lastErr.message || 'network error') + '). Check the connection and try again.');
+    }
     function blob(id) {
       if (blobs.has(id)) return blobs.get(id);
       const row = CLIPS.get(id); if (!row) return Promise.reject(new Error('Footage ' + id + ' is not in the library.'));
-      const p = fetch(blobUrl(row)).then(r => { if (!r.ok) throw new Error('Footage “' + row.name + '” did not load (' + r.status + ').'); return r.blob(); });
+      const p = loadBlob(id, row);
       blobs.set(id, p); p.catch(() => blobs.delete(id)); return p;
     }
     function open(id) {
       if (opened.has(id)) return opened.get(id);
       const p = (async () => {
         await ready; const b = await blob(id);
-        const input = new MB.Input({ source: new MB.BlobSource(b), formats: MB.ALL_FORMATS });
-        const track = await input.getPrimaryVideoTrack(); if (!track) throw new Error('No video track in ' + id);
-        return { id, input, track, t0: await track.getFirstTimestamp(), sink: new MB.VideoSampleSink(track), streams: [] };
+        let input, track, t0;
+        try {
+          input = new MB.Input({ source: new MB.BlobSource(b), formats: MB.ALL_FORMATS });
+          track = await input.getPrimaryVideoTrack(); if (!track) throw new Error('no video track');
+          t0 = await track.getFirstTimestamp();
+        } catch (e) {
+          const row = CLIPS.get(id);
+          throw new Error('Could not decode footage “' + (row ? row.name : id) + '”: ' + (e && e.message || e));
+        }
+        return { id, input, track, t0, sink: new MB.VideoSampleSink(track), streams: [] };
       })();
       opened.set(id, p); p.catch(() => opened.delete(id)); return p;
     }
@@ -131,7 +167,7 @@ window.NX = window.NX || {};
       let k = 0; for await (const smp of st.sink.samplesAtTimestamps(ts)) { if (smp) { smp.draw(g, k * cell, 0, cell, cv.height); smp.close(); } k++; }
     }
     const open2 = id => (META[id] && META[id].still ? still(id) : open(id));
-    return { ready, mb: () => ready, blob, open: open2, frame, setMode, get mode() { return mode; }, draw, strip, forget(id) { blobs.delete(id); opened.delete(id); stills.delete(id); } };
+    return { ready, mb: () => ready, blob, open: open2, frame, setMode, get mode() { return mode; }, draw, strip, get blobTimeoutMs() { return blobTimeoutMs; }, set blobTimeoutMs(v) { blobTimeoutMs = v; }, forget(id) { blobs.delete(id); opened.delete(id); stills.delete(id); } };
   })();
   NXo.FB = FB;
   VID.setBackend({ meta: c => NXo.meta(c), load: (c, i, q) => FB.frame(c, i, q) });

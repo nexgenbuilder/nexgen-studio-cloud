@@ -189,6 +189,12 @@
     g0.appendChild(api.rangeRow('Corners', 0, 120, 1, deck.crad === undefined ? 48 : +deck.crad, v => deckEdit(d => { d.crad = Math.round(v); }, 'dkcrad'), v => Math.round(v) + ' px'));
     g0.appendChild(api.segRow('Stills size', STILL_SIZES, deck.stillSize || 'all', v => { deckEdit(d => { d.stillSize = v; }, 'dkss'); api.renderPanel(); }));
     g0.appendChild(el('p', 'hint', 'Small is a 760×760 card, Tall a 900×1500 portrait, Wide a full-width 1080×640 band. Marquee scrolls with no spotlight. Stills size picks which channel sizes the Export stills button saves: TikTok 9:16 (1080×1920), Instagram square 1:1 (1080×1080), Instagram portrait 4:5 (1080×1350).'));
+    // Export stills — FIRST, not buried under every slide: same fix as the
+    // carousel panel, where the export button sat past where anyone scrolls.
+    const gx = api.grp(box, 'Export');
+    gx.appendChild(el('p', 'note', 'One PNG per slide in each stills size — the card alone, full-frame, no carousel neighbours and no black bars. Saved one at a time: the save prompt is rate-limited, so each save waits for the last. Video export for a deck is the usual Export MP4.'));
+    const st = el('p', 'dk-status', ''); st.id = 'dkStillStatus'; gx.appendChild(st);
+    api.acts(gx, [['Export stills (PNGs)', () => exportStills(st)]]);
     // Slides
     h.sec('Slides');
     const clips = NX.brandClips ? NX.brandClips() : [];
@@ -223,11 +229,6 @@
     add.onclick = () => { if (deck.slides.length >= LIM.slidesMax) { A.toast('20 slides is the most a deck holds.'); return; } deckEdit(d => { d.slides.push(newSlide(deck.slides.length)); }); sel = deck.slides.length; api.renderPanel(); };
     box.appendChild(add);
     if (deck.slides.length >= LIM.slidesMax) box.appendChild(el('p', 'hint', '20 slides is the most a deck holds.'));
-    // Export stills
-    const gx = api.grp(box, 'Export');
-    gx.appendChild(el('p', 'note', 'One PNG per slide in each stills size — the card alone, full-frame, no carousel neighbours and no black bars. Saved one at a time: the save prompt is rate-limited, so each save waits for the last. Video export for a deck is the usual Export MP4.'));
-    const st = el('p', 'dk-status', ''); st.id = 'dkStillStatus'; gx.appendChild(st);
-    api.acts(gx, [['Export stills (PNGs)', () => exportStills(st)]]);
   }
   XT.panels.deck = panel;
 
